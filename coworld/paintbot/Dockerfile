@@ -17,10 +17,10 @@ RUN nim c -d:coworld -o:/out/paintbot examples/paintbot/paintbot.nim
 FROM python:3.12-slim AS coglet
 RUN apt-get update \
     && apt-get install -y --no-install-recommends gcc libc6-dev git curl ca-certificates
-RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+RUN curl -fsSL https://static.rust-lang.org/rustup/rustup-init.sh | sh -s -- -y --profile minimal --default-toolchain none
 ENV PATH=/root/.cargo/bin:$PATH
 # Keep equal to the rev in coglet-starter/Cargo.toml.
-ARG COGLET_REV=@REV@
+ARG COGLET_REV=b93a80628f8d5ff0de41edd0b038fe500659ddd7
 WORKDIR /coglet
 RUN git init -q && git fetch -q --depth 1 https://github.com/softmax-universe/coglet "$COGLET_REV" \
     && git checkout -q FETCH_HEAD \

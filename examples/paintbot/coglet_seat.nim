@@ -111,6 +111,15 @@ proc loadCogletSeat*(sourcePath: string, slot: int, seed: uint64): CogletSeat =
   CogletSeat(slot: slot, handle: handle, wantsMap: wants(MapEvent), wantsView: wants(ViewEvent),
     wantsReplies: wants(ReplyEvent))
 
+proc checkCogletSeat*(sourcePath: string) {.noreturn.} =
+  ## Ends the process: 0 when the Coglet beside `sourcePath` can be seated, else 1 after
+  ## printing the reason.
+  try:
+    if not loadCogletSeat(sourcePath, 0, 0).isNil: quit 0
+    echo "no Coglet at ", sourcePath
+  except IOError, ValueError: echo getCurrentExceptionMsg()
+  quit 1
+
 iterator outputs(seat: CogletSeat, kind: Output): string =
   ## What the latest step left of one kind. Logs and the error are single texts.
   var index = 0

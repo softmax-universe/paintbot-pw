@@ -2,6 +2,8 @@
 
 import io
 import json
+import resource
+import subprocess
 import zipfile
 
 LIMITS = {
@@ -10,6 +12,9 @@ LIMITS = {
     "provenance.cbor": 64 * 1024,  # accepted because `coglet build` writes it; not used
 }
 REQUIRED = {"step.wasm", "manifest.json"}
+CHECK_CPU_SECONDS = 5  # an ordinary Coglet takes about 0.2
+CHECK_DATA_BYTES = 1024 * 1024 * 1024  # and 35 MB
+CHECK_WALL_SECONDS = 20
 
 
 class CogletRejected(ValueError):
@@ -50,3 +55,30 @@ def stage_coglet(data, source):
         raise CogletRejected("manifest.json is not JSON") from None
     source.with_name(source.name + ".step.wasm").write_bytes(files["step.wasm"])
     source.with_name(source.name + ".coglet.json").write_bytes(files["manifest.json"])
+
+
+def _limit_check():
+    resource.setrlimit(resource.RLIMIT_CPU, (CHECK_CPU_SECONDS, CHECK_CPU_SECONDS))
+    resource.setrlimit(resource.RLIMIT_DATA, (CHECK_DATA_BYTES, CHECK_DATA_BYTES))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+def check_coglet(engine, source):
+    """Load the Coglet staged beside `source` once in a process of its own. Compiling a hostile
+    module can take minutes or exhaust memory, which would end the match for every seat."""
+    slow = CogletRejected("step.wasm takes too much time or memory to compile")
+    try:
+        check = subprocess.run(
+            [engine, f"--check-coglet:{source}"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=CHECK_WALL_SECONDS,
+            preexec_fn=_limit_check,
+        )
+    except subprocess.TimeoutExpired:
+        raise slow from None
+    if check.returncode < 0:
+        raise slow
+    if check.returncode != 0:
+        raise CogletRejected(check.stdout.decode(errors="replace").strip()[:1000] or "the Coglet cannot be loaded")

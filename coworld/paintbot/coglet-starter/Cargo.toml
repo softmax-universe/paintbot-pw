@@ -9,7 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # Keep this rev equal to COGLET_REV in ../Dockerfile.
-coglet-guest-rust = { git = "https://github.com/softmax-universe/coglet", rev = "@REV@" }
+coglet-guest-rust = { git = "https://github.com/softmax-universe/coglet", rev = "b93a80628f8d5ff0de41edd0b038fe500659ddd7" }
 
 [profile.release]
 lto = "fat"

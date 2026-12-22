@@ -721,7 +721,13 @@ def _stand_in_engine(root, ticks=1, ask_on_tick=()):
     engine = root / "engine"
     engine.write_text(
         "#!/usr/bin/env python3\n"
-        "import hashlib, json, os, socket\n"
+        "import hashlib, json, os, socket, sys\n"
+        "if len(sys.argv) > 1:  # --check-coglet:<source>\n"
+        "    code = open(sys.argv[1].partition(':')[2] + '.step.wasm', 'rb').read()\n"
+        "    while b'spin' in code: pass\n"
+        "    if b'hoard' in code: bytearray(1 << 31)\n"
+        "    if b'refused' in code: print('step.wasm: no')\n"
+        "    sys.exit(b'refused' in code)\n"
         "from urllib.parse import unquote, urlsplit\n"
         "path = lambda uri: unquote(urlsplit(uri).path)\n"
         "doc = json.load(open(path(os.environ['COGAME_PLAYER_SEATS_URI'])))\n"
@@ -832,6 +838,22 @@ class SeatStagingTests(unittest.TestCase):
                 self.assertEqual((str(raised.exception), os.listdir(tmp)), (why, []))
         out = self._run({2: _zip({"step.wasm": b"\0asm"})})
         self._assert_forfeited(out, 2, "Policy initialization failed: " + layout)
+
+    def test_a_coglet_the_engine_cannot_load_is_forfeited(self):
+        import coglet_package
+
+        slow = "step.wasm takes too much time or memory to compile"
+        with patch.object(coglet_package, "CHECK_CPU_SECONDS", 1):
+            for code, why in (
+                (b"\0asm refused", "step.wasm: no"),
+                (b"\0asm spin", slow),
+                (b"\0asm hoard", "the Coglet cannot be loaded"),
+            ):
+                if b"hoard" in code and sys.platform == "darwin":
+                    continue  # macOS does not count mapped memory against RLIMIT_DATA
+                with self.subTest(why):
+                    out = self._run({2: _zip({"step.wasm": code, "manifest.json": b"{}"})})
+                    self._assert_forfeited(out, 2, "Policy initialization failed: " + why)
 
     def test_a_non_utf8_or_oversize_source_is_forfeited(self):
         with self.subTest("not UTF-8"):

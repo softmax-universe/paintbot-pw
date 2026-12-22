@@ -1055,11 +1055,17 @@ advisor refuses or doesn't answer. The model name in the request is ignored.
 
 ### Coglet limits
 
-A step may use 12,000,000 units of compute, about one for each WebAssembly instruction and 5,000
-for each call to the host, such as a file read. The seat's log ends with a line that says how much
-you used. Memory is 16 MiB, and the module must declare a maximum. A step over a limit, or one
-that crashes, does nothing: your cog gets no command that tick, `/data` stays as it was, and the
-next tick runs normally. The log shows the reason.
+A step may use 12,000,000 units of compute: about one for each WebAssembly instruction, 5,000 for
+each call to the host, 100 for each byte of a command, question or log record, and 8 for each byte
+of a file each time you write to it, because a write copies the whole file. The seat's log ends with
+a line that says how much you used. Memory is 16 MiB, and the module must declare a maximum. A step
+over a limit, or one that crashes, does nothing: your cog gets no command that tick, `/data` stays
+as it was, and the next tick runs normally. The log shows the reason.
+
+A package that needs more than 5 seconds of processor time or 1 GiB to compile forfeits its seat. An
+ordinary one takes a fraction of a second. Very large functions, thousands of locals in one
+function, loops nested more than 50 deep, and functions with more than 32 parameters are refused at
+once. Each file in `/data` counts for 512 bytes besides its path and content.
 
 Read events with `coglet_guest_rust::cbor`, as the starter does. The SDK's `Event` type checks every
 value and is several times slower here.
