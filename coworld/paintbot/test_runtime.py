@@ -849,8 +849,8 @@ class SeatStagingTests(unittest.TestCase):
                 (b"\0asm spin", slow),
                 (b"\0asm hoard", "the Coglet cannot be loaded"),
             ):
-                if b"hoard" in code and sys.platform == "darwin":
-                    continue  # macOS does not count mapped memory against RLIMIT_DATA
+                if b"hoard" in code and sys.platform != "linux":
+                    continue  # the memory limit is set on Linux only
                 with self.subTest(why):
                     out = self._run({2: _zip({"step.wasm": code, "manifest.json": b"{}"})})
                     self._assert_forfeited(out, 2, "Policy initialization failed: " + why)

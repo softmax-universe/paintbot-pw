@@ -4,6 +4,7 @@ import io
 import json
 import resource
 import subprocess
+import sys
 import zipfile
 
 LIMITS = {
@@ -59,7 +60,8 @@ def stage_coglet(data, source):
 
 def _limit_check():
     resource.setrlimit(resource.RLIMIT_CPU, (CHECK_CPU_SECONDS, CHECK_CPU_SECONDS))
-    resource.setrlimit(resource.RLIMIT_DATA, (CHECK_DATA_BYTES, CHECK_DATA_BYTES))
+    if sys.platform == "linux":  # macOS, where only tests run this, refuses the limit
+        resource.setrlimit(resource.RLIMIT_DATA, (CHECK_DATA_BYTES, CHECK_DATA_BYTES))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
