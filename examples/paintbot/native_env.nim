@@ -49,6 +49,7 @@ type
     # ffa.view.1 handles lay out every seat's row from its SeatView (ffaViewRows) each time
     # it is asked; nothing about apparent identities is cached here.
     resets: seq[float32]
+    sight: TickSight               # what the seats see of the current world: pw_observe fills it, the next step's decisions reuse it
     histories: seq[TeamsHistory]   # teams.view.1h/1s/1t/1p: each seat's history and clocks (encodeTeamsViewH..P), reset by pw_reset
     stats: CombatTelemetry # Cumulative since the last create/reset; see pw_seat_stats.
     hitLogOn: bool          # pw_set_hit_log: record the step's damage events (default off)
@@ -282,6 +283,7 @@ proc ready(handle: pointer = nil) =
     configureVisionRange(0)
   else:
     let env = cast[ptr NativeEnv](handle)
+    env.sight.valid = false # any entry point may change the world or its rules; pw_step restores it
     configureRules(env.rulesVersion)
     configureGlory(env.glory)
     teamVision = env.vision
@@ -566,7 +568,7 @@ proc scriptDecide(env: ptr NativeEnv) =
   ## (hearing what was shouted last tick), shouts are delivered for next tick. Runs once
   ## per world tick, inline from pw_step or ahead of it from pw_script_decide.
   heard = env.scriptHeard
-  let decided = decide(env.scriptBots, env.world)
+  let decided = decide(env.scriptBots, env.world, addr env.sight)
   deliverSpeech(env.world)
   env.scriptHeard = heard
   for slot in 0..<env.n:
@@ -974,7 +976,7 @@ proc observeSeats(env: ptr NativeEnv, chosen: proc(slot: int): bool, observation
   ## current world, leaving the others as they are. teams.view.1u<K> / ffa.view.1u<K>: the
   ## row, then the seat's user inputs as its policy.bas left them (zeros for a seat without them).
   let n = env.rowWidth
-  beginViews(env.world)
+  beginViews(env.world, addr env.sight)
   template inputs: untyped = observeInputs
   inputs.setLen(env.userInputs)
   for slot in 0..<env.n:
@@ -1057,8 +1059,10 @@ proc pw_step*(handle: pointer, actions: ActionBuffer, rewards, terminals: FloatB
   ## pw_step_logits instead; nothing is stepped. Buffers hold one row per seat of the
   ## current world (rewards and terminals n floats, actions n x 5).
   if handle == nil or actions == nil or rewards == nil or terminals == nil: return -1
-  ready(handle)
   let env = cast[ptr NativeEnv](handle)
+  let sighted = env.sight.valid # nothing entered the library since the observation
+  ready(handle)
+  env.sight.valid = sighted
   if env.policyCount > 0: return -4
   stepEnv(env, actions, rewards, terminals, nil)
 
@@ -1076,8 +1080,11 @@ proc pw_step_logits*(handle: pointer, actions: ActionBuffer, logits, rewards,
   ## pw_seat_policy_choices. Other seats' rows are ignored and every other seat steps as
   ## under pw_step. Same return codes as pw_step.
   if handle == nil or actions == nil or logits == nil or rewards == nil or terminals == nil: return -1
+  let env = cast[ptr NativeEnv](handle)
+  let sighted = env.sight.valid # nothing entered the library since the observation
   ready(handle)
-  stepEnv(cast[ptr NativeEnv](handle), actions, rewards, terminals, logits)
+  env.sight.valid = sighted
+  stepEnv(env, actions, rewards, terminals, logits)
 
 proc stepEnv(env: ptr NativeEnv, actions: ActionBuffer, rewards, terminals: FloatBuffer,
     logits: FloatBuffer): cint =
@@ -1113,7 +1120,7 @@ proc stepEnv(env: ptr NativeEnv, actions: ActionBuffer, rewards, terminals: Floa
         else: bot.neural.fedOffsetChoices[head-ActionSizes.len] = choice
       bot.neural.choicesFed = true
       decoders[slot] = bot
-    let decoded = decideSeats(decoders, env.world)
+    let decoded = decideSeats(decoders, env.world, addr env.sight)
     for slot in 0..<env.n:
       if decoders[slot] != nil: commands[slot] = decoded[slot]
     if env.scriptCount > 0:
@@ -1196,6 +1203,7 @@ proc stepEnv(env: ptr NativeEnv, actions: ActionBuffer, rewards, terminals: Floa
     damageLog = addr env.damageEvents
     damageSource = 0
     hitLatch = addr env.hitLatch
+    env.sight.valid = false
     try: env.world.step(commands)
     finally:
       hitLog = nil
@@ -2918,6 +2926,7 @@ proc pw_world_save*(handle: pointer, output: ptr UncheckedArray[byte], capacity:
     when name == "scriptBots" or name == "decoders" or name == "shadowBots":
       w.putU64(f.len.uint64)
       for b in f: w.saveBot(b)
+    elif name == "sight": discard # a memo of the world, refilled on demand
     else:
       w.put(f)
   w.put(snapChecksum(w.data, w.data.len))
@@ -2984,6 +2993,7 @@ proc pw_world_load*(handle: pointer, data: ptr UncheckedArray[byte], length: int
             var rnd: RndStream
             r.get(neural); r.get(rnd)
             botBlobs[k].add (slot, r.data[start ..< r.at])
+      elif name == "sight": discard
       else:
         r.get(f)
     if r.at != r.data.len: r.fail("trailing bytes")

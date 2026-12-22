@@ -286,13 +286,13 @@ proc runSeat(b: Bot, slot: int, w: World) =
     b.failed=true;b.error=e.msg;commands[slot]=Command()
     when defined(coworld):playerError(slot,e.msg)
     elif not defined(pwTraining):echo "seat ",slot," disabled: ",e.msg
-proc decide*(bots:openArray[Bot],w:World):seq[Command] =
+proc decide*(bots:openArray[Bot],w:World,sight: ptr TickSight = nil):seq[Command] =
   ## Every seat decides on the pre-step world `w`, perceiving it only through its SeatView.
   shouts=newSeq[seq[string]](Seats)
   # Speech heard last tick (deliverSpeech); none yet on a match's first decision.
   if heard.len != Seats: heard.setLen(Seats)
   commands=newSeq[Command](Seats)
-  beginViews(w)
+  beginViews(w, sight)
   beginOracleTick(w.tick)
   for slot in 0..<Seats:
     let b=(if slot < bots.len: bots[slot] else: nil)
@@ -300,7 +300,7 @@ proc decide*(bots:openArray[Bot],w:World):seq[Command] =
     runSeat(b, slot, w)
   commands
 when defined(pwTraining):
-  proc decideSeats*(bots:openArray[Bot],w:World):seq[Command] =
+  proc decideSeats*(bots:openArray[Bot],w:World,sight: ptr TickSight = nil):seq[Command] =
     ## Training: the non-nil seats of `bots` decide on `w` apart from `decide`'s tick (no
     ## speech delivered, no oracle tick started): the native host's decoder seats, which
     ## neither shout nor ask. `decide`'s commands for the tick are left as they were.
@@ -308,7 +308,7 @@ when defined(pwTraining):
     if shouts.len != Seats: shouts = newSeq[seq[string]](Seats)
     if heard.len != Seats: heard.setLen(Seats)
     commands=newSeq[Command](Seats)
-    beginViews(w)
+    beginViews(w, sight)
     for slot in 0..<Seats:
       let b=(if slot < bots.len: bots[slot] else: nil)
       if b.isNil: continue

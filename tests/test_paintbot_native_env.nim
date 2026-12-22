@@ -378,6 +378,40 @@ suite "Native training environment":
         check resets[slot] == -9
     pw_destroy(handle)
 
+  test "sight kept from the observation changes no tick":
+    # pw_observe's sight memo is reused by the next step only when nothing entered the library
+    # in between. Same match, three ways: reused; withdrawn by a read-only call; and with the
+    # world changed between the two calls, against a handle that never observed before the change.
+    let source = readFile(Base)
+    require Seats == 16
+    var handles: array[4, pointer]
+    for h in handles.mitems:
+      h = pw_create(11, HeartMeterMatchTicks)
+      require h != nil
+      for slot in 0'i32..<8:
+        require pw_set_seat_script(h, slot, cbuf(source), source.len.int32) == 0
+    var obs: array[4, array[16*TeamsViewSize, float32]]
+    var resets: array[16, float32]
+    var actions: array[16*ActionSizes.len, int32]
+    var rewards, terminals: array[16, float32]
+    for tick in 0..<400:
+      for slot in 0..<Seats:
+        for head, size in ActionSizes:
+          actions[slot*ActionSizes.len+head] = int32((tick div 9*7+slot*5+head*3) mod size)
+      for k, h in handles:
+        if k < 3: check pw_observe(h, fbuf(obs[k]), fbuf(resets)) == 0
+      check pw_state_hash(handles[1]) == pw_state_hash(handles[1])
+      if tick mod 10 == 3:
+        for h in handles[2..3]:
+          check pw_set_seat_max_hp(h, cint(tick mod Seats), int32(1+tick mod 4)) == 0
+      check pw_observe(handles[1], fbuf(obs[1]), fbuf(resets)) == 0
+      check obs[0] == obs[1]
+      check pw_state_hash(handles[1]) != 0 # withdraws the memo again
+      for k, h in handles: check pw_step(h, ibuf(actions), fbuf(rewards), fbuf(terminals)) == 0
+      check pw_state_hash(handles[0]) == pw_state_hash(handles[1])
+      check pw_state_hash(handles[2]) == pw_state_hash(handles[3])
+    for h in handles: pw_destroy(h)
+
   test "terrain prewarm and shared cache files":
     check pw_terrain_prewarm(nil) == -1
     check pw_terrain_cache_save(nil, "x") == -1 and pw_terrain_cache_load(nil, "x") == -1

@@ -490,6 +490,8 @@ when IndexedGeometry:
       rayRules: int
       rayKeys: seq[RayKey]
       rayState: seq[uint8] # 0 empty, 1 blocked, 2 clear
+      when defined(pwTraining):
+        coverNear: seq[bool] # by terrainBlockIndex: whether the block may hold a point of cover
   var coverIndex {.threadvar.}: CoverIndex
   when defined(pwTraining):
     # A training thread may step worlds on different maps (native_env's per-handle map), and
@@ -527,6 +529,20 @@ when IndexedGeometry:
           for cx in cx0..cx1:
             let cell {.inject.} = cz*g.nx+cx
             body
+    when defined(pwTraining):
+      g.coverNear = newSeq[bool](TerrainBlockCount)
+      for c in w.cover:
+        # Cover with radius 0 stays inside its own rectangle (a round one inside its square).
+        let depth = if c.h == 0: c.w else: c.h
+        var z = c.z.int
+        while true:
+          var x = c.x.int
+          while true:
+            if terrainTabled(x, z): g.coverNear[terrainBlockIndex(x, z)] = true
+            if x >= c.x.int+c.w.int: break
+            x = min(x+TerrainCacheBlock, c.x.int+c.w.int)
+          if z >= c.z.int+depth.int: break
+          z = min(z+TerrainCacheBlock, c.z.int+depth.int)
     for c in w.cover:
       cells(c): inc g.cellStart[cell+1]
     for i in 1..g.nx*g.nz: g.cellStart[i] += g.cellStart[i-1]
@@ -602,6 +618,42 @@ proc blocked*(w: World, p: Point, radius = Radius): bool =
     for c in w.cover:
       if c.coverBlocks(p, radius): return true
 const RayCoverLimit = 512
+when defined(pwTraining):
+  type Interpolant = object
+    ## from + (to-from)*i div steps for i = 1, 2, .. (div truncates), without the divisions.
+    value, sign, whole, part, carry, steps: int32
+  proc interpolant(`from`, to, steps: int32): Interpolant {.inline.} =
+    let span = abs(to-`from`)
+    Interpolant(value: `from`, sign: (if to < `from`: -1'i32 else: 1'i32), whole: span div steps,
+      part: span mod steps, steps: steps)
+  proc next(t: var Interpolant): int32 {.inline.} =
+    t.carry += t.part
+    let over = int32(t.carry >= t.steps)
+    t.carry -= over*t.steps
+    t.value += t.sign*(t.whole+over)
+    t.value
+  proc tabledRay(g: ptr CoverIndex, w: World, a, b: Point): bool =
+    ## lineClearRay on the tabled island under the eye-line rules (9+), both ends inside the
+    ## map's bounds and the table's span, as every sample then is too. The samples and
+    ## predicates are the same; a sample in a block whose ground, coast and cover cannot
+    ## block it reads two table entries and no cell.
+    let startHeight = w.elevation(a)
+    let steps = max(abs(b.x-a.x), abs(b.z-a.z)) div 25 + 1
+    let bounds = terrainBounds()
+    var x = interpolant(a.x, b.x, steps)
+    var z = interpolant(a.z, b.z, steps)
+    var line = interpolant(0, int32(w.elevation(b)-startHeight), steps)
+    for i in 1..steps:
+      let p = Point(x: x.next, z: z.next)
+      let eye = startHeight+120+line.next.int
+      let index = terrainBlockIndex(p.x.int, p.z.int)
+      if bounds.blockMayMatter(index, eye):
+        let cell = terrainSample(p.x.int, p.z.int)
+        if cell.margin.int < 40: return false
+        # Ground at or below the eye line is clear without asking for a trench, which lowers it.
+        if cell.height.int > eye and w.elevation(p) > eye: return false
+      if g.coverNear[index] and coverBlockedIndexed(g, w, p, 0): return false
+    true
 proc lineClearRay(w: World, a, b: Point): bool =
   # Only obstacles overlapping the ray bounds can block its sampled points, so the
   # sampled predicate is evaluated against that subset (from the cover index, or under
@@ -622,6 +674,12 @@ proc lineClearRay(w: World, a, b: Point): bool =
     let g = coverIndexFor(w)
   let bounds = [minX(),minZ(),maxX(),maxZ()]
   let elevated = visionRulesVersion >= 9
+  when defined(pwTraining):
+    template inside(p: Point): bool =
+      p.x >= bounds[0] and p.z >= bounds[1] and p.x <= bounds[2] and p.z <= bounds[3] and
+        terrainTabled(p.x.int, p.z.int)
+    if elevated and islandTerrain and activeMap() < 0 and inside(a) and inside(b):
+      return tabledRay(g, w, a, b)
   let startHeight = if elevated: w.elevation(a) else: 0
   let endHeight = if elevated: w.elevation(b) else: 0
   let steps = max(abs(b.x-a.x), abs(b.z-a.z)) div 25 + 1
