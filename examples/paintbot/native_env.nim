@@ -50,6 +50,7 @@ type
     # it is asked; nothing about apparent identities is cached here.
     resets: seq[float32]
     sight: TickSight               # what the seats see of the current world: pw_observe fills it, the next step's decisions reuse it
+    programs: ProgramCache         # the seats' compiled scripts, shared by seats and matches with the same source
     histories: seq[TeamsHistory]   # teams.view.1h/1s/1t/1p: each seat's history and clocks (encodeTeamsViewH..P), reset by pw_reset
     stats: CombatTelemetry # Cumulative since the last create/reset; see pw_seat_stats.
     hitLogOn: bool          # pw_set_hit_log: record the step's damage events (default off)
@@ -523,8 +524,8 @@ proc installScript(env: ptr NativeEnv, slot: int) =
     return
   try:
     env.scriptBots[slot] =
-      if env.policy[slot]: loadPolicyBot(env.scripts[slot], env.policyManifests[slot], slot, env.observationHash)
-      else: loadScriptBot(env.scripts[slot], slot)
+      if env.policy[slot]: loadPolicyBot(env.scripts[slot], env.policyManifests[slot], slot, env.observationHash, addr env.programs)
+      else: loadScriptBot(env.scripts[slot], slot, addr env.programs)
     if env.policy[slot] and env.policyConditionals[slot].len > 0:
       env.scriptBots[slot].neural.setConditionals(env.policyConditionals[slot])
     if env.policy[slot]: env.scriptBots[slot].neural.sampleSalt = env.samplingSalt
@@ -545,7 +546,7 @@ proc installShadow(env: ptr NativeEnv, slot: int) =
     env.shadowStatus[slot] = 0
     return
   try:
-    env.shadowBots[slot] = loadScriptBot(env.shadowScripts[slot], slot)
+    env.shadowBots[slot] = loadScriptBot(env.shadowScripts[slot], slot, addr env.programs)
     env.shadowStatus[slot] = 1
   except BasicError:
     env.shadowStatus[slot] = 2
@@ -619,7 +620,7 @@ proc decoderFor(env: ptr NativeEnv, slot: int): Bot =
   ## The seat's decoder seat for this match (built on first use).
   if env.decoders[slot].isNil:
     env.decoders[slot] = loadDecoderBot(if env.obsVersion == ocFfaView1: DecoderSourceFfa else: DecoderSource,
-      slot, env.observationHash, env.actionContract)
+      slot, env.observationHash, env.actionContract, addr env.programs)
   env.decoders[slot]
 
 proc pw_env_version*(): cint {.exportc, cdecl, dynlib.} = 1
@@ -2926,7 +2927,7 @@ proc pw_world_save*(handle: pointer, output: ptr UncheckedArray[byte], capacity:
     when name == "scriptBots" or name == "decoders" or name == "shadowBots":
       w.putU64(f.len.uint64)
       for b in f: w.saveBot(b)
-    elif name == "sight": discard # a memo of the world, refilled on demand
+    elif name == "sight" or name == "programs": discard # memos, refilled on demand
     else:
       w.put(f)
   w.put(snapChecksum(w.data, w.data.len))
@@ -2993,7 +2994,7 @@ proc pw_world_load*(handle: pointer, data: ptr UncheckedArray[byte], length: int
             var rnd: RndStream
             r.get(neural); r.get(rnd)
             botBlobs[k].add (slot, r.data[start ..< r.at])
-      elif name == "sight": discard
+      elif name == "sight" or name == "programs": discard
       else:
         r.get(f)
     if r.at != r.data.len: r.fail("trailing bytes")

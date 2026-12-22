@@ -3,6 +3,10 @@ import bassy
 import polyworld/[cli, controllers, rngs, annotations]
 import sim, oracle, neural_host, seat_view, observations
 from neural_contract import ActionContractVersion
+when defined(pwTraining):
+  import std/[hashes, importutils]
+  from bassy/jit import Machine
+  from bassy {.all.} import HostFunction, HostCallback, storageShape
 export oracle, seat_view
 when defined(coworld): import polyworld/coworld
 
@@ -220,7 +224,32 @@ when defined(pwTraining):
   var peakWork* {.threadvar.}: array[MaxSeats, int64]
   var peakStrings* {.threadvar.}: array[MaxSeats, int64]
   var peakNativeWork* {.threadvar.}: array[MaxSeats, int64]
-  proc scriptBot(source: string, slot: int, neural: NeuralSeat): Bot =
+  type
+    SeatProgram = object
+      source: string
+      builtins: Hash   # the host functions and data the source was compiled against
+      seats: int       # limits() follows the seat count
+      program: Program
+      machine: Machine
+      shape: array[6, int] # the storage the machine code was proved against
+    ProgramCache* = object
+      ## The programs one training handle's seats were last compiled from. A compiled program and
+      ## its machine code hold no seat's state, so seats with one source share them, and a new
+      ## match does not compile the same scripts again. Per handle, never per thread: the refs
+      ## are counted without atomics, and a handle is only ever in one thread at a time.
+      programs: seq[SeatProgram]
+  const CachedPrograms = 6 # a match has two or three sources (plus a decoder's)
+  proc signature(h: Host): Hash =
+    ## Everything `compile` and the machine code can see of the host functions and data.
+    privateAccess(Host)
+    privateAccess(HostFunction)
+    privateAccess(HostCallback)
+    for f in h.functions:
+      result = result !& hash(f.name) !& hash(f.parameters) !& hash(f.workUnits) !&
+        hash(f.callback.numeric != nil) !& hash(f.callback.context != nil) !& hash(f.callback.query)
+    for i, name in h.dataNames: result = result !& hash(name) !& hash(h.dataValues[i].kind.ord)
+    result = !$result
+  proc scriptBot(source: string, slot: int, neural: NeuralSeat, cache: ptr ProgramCache = nil): Bot =
     ## One seat built exactly as loadBots builds a file seat: same string limits, host
     ## functions, compile limits and runtime budget. Raises BasicError when the source does
     ## not compile.
@@ -229,28 +258,42 @@ when defined(pwTraining):
     let strings=initStringPool(stringLimits)
     let rnd=RndStream()
     let h=host(slot,strings,neural,rnd)
-    let p=compile(recordSource() & source,h,limits())
+    let builtins = h.signature
+    var known = -1
+    if cache != nil:
+      for i, c in cache.programs:
+        if c.builtins == builtins and c.seats == Seats and c.source == source: known = i
+    let p = if known >= 0: cache.programs[known].program else: compile(recordSource() & source,h,limits())
     strings.bindProgram(p)
     result = Bot(runtime:initRuntime(p,h,limits()),strings:strings,neural:neural,rnd:rnd)
     result.observations = bindObservations(result.runtime, p, slot)
-    discard result.runtime.compileNative()
-  proc loadScriptBot*(source: string, slot: int): Bot =
+    privateAccess(Runtime)
+    if known >= 0 and cache.programs[known].shape == result.runtime.storageShape:
+      # What compileNative leaves behind: the same program, limits and array loaders give the same code.
+      result.runtime.machine = cache.programs[known].machine
+      result.runtime.machineShape = cache.programs[known].shape
+    elif result.runtime.compileNative() > 0 and cache != nil and known < 0:
+      if cache.programs.len == CachedPrograms: cache.programs.delete(0)
+      cache.programs.add SeatProgram(source: source, builtins: builtins, seats: Seats, program: p,
+        machine: result.runtime.machine, shape: result.runtime.machineShape)
+  proc loadScriptBot*(source: string, slot: int, cache: ptr ProgramCache = nil): Bot =
     ## One seat from BASIC source text, as loadBots builds a file seat without a neural package.
-    scriptBot(source, slot, loadNeuralSeat("/nonexistent/paintbot-pw-script-seat", slot))
-  proc loadPolicyBot*(source, manifest: string, slot: int, observationHash: string): Bot =
+    scriptBot(source, slot, loadNeuralSeat("/nonexistent/paintbot-pw-script-seat", slot), cache)
+  proc loadPolicyBot*(source, manifest: string, slot: int, observationHash: string,
+      cache: ptr ProgramCache = nil): Bot =
     ## A training policy-script seat: the bundle's policy.bas and manifest.json, built as
     ## loadBots builds a hosted neural seat (same limits, host functions and budget), with
     ## neural_host.policyNeuralSeat in place of the actor: the trainer feeds the logits.
     ## Raises ValueError when the manifest is rejected, BasicError when the source does not
     ## compile.
-    scriptBot(source, slot, policyNeuralSeat(manifest, slot, observationHash))
+    scriptBot(source, slot, policyNeuralSeat(manifest, slot, observationHash), cache)
   proc loadDecoderBot*(source: string, slot: int, observationHash: string,
-      contract: ActionContractVersion): Bot =
+      contract: ActionContractVersion, cache: ptr ProgramCache = nil): Bot =
     ## A training seat whose head choices the caller gives (pw_step): `source` (the reference
     ## decoder, players/neural_decode.bas) turns them into BASIC verbs through the seat's
     ## SeatView, as a hosted neural seat's policy.bas does. neural_host.decoderNeuralSeat
     ## holds the fed choices.
-    scriptBot(source, slot, decoderNeuralSeat(slot, observationHash, contract))
+    scriptBot(source, slot, decoderNeuralSeat(slot, observationHash, contract), cache)
 else:
   var peakInstructions*, peakWork*, peakStrings*, peakNativeWork*: array[MaxSeats, int64] ## per-seat BASIC peaks, for PW_BASIC_PEAKS
 proc logNeuralTelemetry*(bots: openArray[Bot], ticks: int,

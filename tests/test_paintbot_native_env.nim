@@ -412,6 +412,36 @@ suite "Native training environment":
       check pw_state_hash(handles[2]) == pw_state_hash(handles[3])
     for h in handles: pw_destroy(h)
 
+  test "seats and matches sharing compiled scripts play as freshly compiled ones":
+    # A handle compiles a source once and shares it between its seats and its later matches.
+    # Every match on a reused handle must equal the same match on a new handle, also after the
+    # seats swapped sources and after more sources than the cache holds.
+    let source = readFile(Base)
+    let reused = pw_create(3, 200)
+    require reused != nil
+    var actions: array[16*ActionSizes.len, int32]
+    var rewards, terminals: array[16, float32]
+    for match in 0..<9:
+      let seed = int32(20+match)
+      let fresh = pw_create(seed, 200)
+      require fresh != nil
+      if match mod 3 == 2: # the seats' scripts persist across a reset
+        check pw_reset(reused, seed, 200) == 0
+      for slot in 0'i32..<Seats.int32:
+        # Two sources a match; a new pair every third match.
+        let text = source & "\n' " & $(match div 3) & $((slot+match div 3) mod 2) & "\n"
+        if match mod 3 != 2:
+          check pw_set_seat_script(reused, slot, cbuf(text), text.len.int32) == 0
+        check pw_set_seat_script(fresh, slot, cbuf(text), text.len.int32) == 0
+      if match mod 3 != 2: check pw_reset(reused, seed, 200) == 0
+      check pw_reset(fresh, seed, 200) == 0
+      for tick in 0..<120:
+        check pw_step(reused, ibuf(actions), fbuf(rewards), fbuf(terminals)) == 0
+        check pw_step(fresh, ibuf(actions), fbuf(rewards), fbuf(terminals)) == 0
+        check pw_state_hash(reused) == pw_state_hash(fresh)
+      pw_destroy(fresh)
+    pw_destroy(reused)
+
   test "terrain prewarm and shared cache files":
     check pw_terrain_prewarm(nil) == -1
     check pw_terrain_cache_save(nil, "x") == -1 and pw_terrain_cache_load(nil, "x") == -1

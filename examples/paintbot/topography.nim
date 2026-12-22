@@ -153,7 +153,7 @@ proc forestHeight*(x,z:int):int =
   let edge=max(max(0,max(-x,x-6400)),max(0,max(-z,z-4000)))
   height*min(edge,500) div 500
 proc islandMargin*(x,z:int):int
-proc forestLots*():seq[tuple[x,z,radius:int]] =
+proc findForestLots():seq[tuple[x,z,radius:int]] =
   if activeMap() >= 0: return # a map carries its own cover
   # Jittered groves, not a wall: trails and objective clearings stay open.
   for z in countup((if expandedIsland: -2700 else: -1000),(if expandedIsland:6700 else:4800),400):
@@ -171,6 +171,19 @@ proc forestLots*():seq[tuple[x,z,radius:int]] =
       if (x+z) mod 3==0:continue
       result.add (px,pz,55+(abs(x+z) mod 30))
       if symmetricTerrain:result.add (6400-px,4000-pz,55+(abs(x+z) mod 30))
+when defined(pwTraining):
+  proc terrainFlagsKey(): int
+  var knownLots {.threadvar.}: seq[tuple[key: int, lots: seq[tuple[x,z,radius:int]]]]
+  proc forestLots*(): seq[tuple[x,z,radius:int]] =
+    ## The groves are a function of the terrain flags: every match under them starts with the same ones.
+    if activeMap() >= 0: return # a map carries its own cover
+    let key = terrainFlagsKey()
+    for known in knownLots:
+      if known.key == key: return known.lots
+    result = findForestLots()
+    knownLots.add (key, result)
+else:
+  proc forestLots*(): seq[tuple[x,z,radius:int]] = findForestLots()
 proc wildernessHeight*(x,z:int):int =
   if not wilderness or (x>=0 and x<=6400 and z>=0 and z<=4000):return 0
   if deepWilderness:return forestHeight(x,z)
