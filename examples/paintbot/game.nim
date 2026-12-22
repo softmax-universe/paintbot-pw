@@ -670,7 +670,7 @@ proc setup*() =
     recording.seats = Seats.int32
     recording.names = newSeq[string](Seats)
     recording.endTick = world.endTick
-    players = loadBots(options.botGroups, options.playerSlot)
+    players = loadBots(options.botGroups, options.playerSlot, options.seed)
     for i in 0..<Seats:
       recording.names[i] = if i == options.playerSlot-1: "You" else: "Bot " & $(i+1)
     when defined(coworld):
