@@ -248,6 +248,44 @@ proc questionsHash(questions: string): string =
   ## Short stable name for a question set, so each ask's line carries only its state.
   toHex(cast[uint32](hash(questions)))
 
+proc busy(slot: int): string =
+  ## Why the seat may not ask now; empty when it may.
+  if not oracleEnabled: "this match has no advisor"
+  elif seats[slot].inflight != 0: "a request is already in flight"
+  elif seats[slot].asked and currentTick - seats[slot].lastTick < oracleInterval.int32:
+    "requests must be " & $oracleInterval & " ticks apart"
+  else: ""
+
+proc submitAsk*(slot: int, state, questions: JsonNode): tuple[id: int32, refusal: string] =
+  ## Hands one request to the bridge. The id is 0, with the reason, when it is refused.
+  template seat: untyped = seats[slot]
+  let reason = slot.busy
+  if reason.len > 0: return (0'i32, reason)
+  if state.isNil or questions.isNil or questions.kind != JObject or questions.len notin 1..MaxQuestions:
+    return (0'i32, "input must hold state and 1 to " & $MaxQuestions & " questions")
+  let body = $(%*{"state": state, "questions": questions})
+  if body.len > MaxBodyBytes: return (0'i32, "input exceeds " & $MaxBodyBytes & " bytes")
+  inc seat.nextId
+  seat.inflight = seat.nextId; seat.asked = true; seat.lastTick = currentTick
+  pendingAsks.add OracleAsk(slot: slot, id: seat.nextId, body: body)
+  if oracleJournal != nil:
+    # The question text is fixed per build, so it is written once per distinct set and each
+    # ask names it by hash: a request is then `oracle-q` + `oracle-ask`, exactly as sent.
+    let qs = $questions
+    let h = questionsHash(qs)
+    if h notin seat.journaledQuestions:
+      seat.journaledQuestions.add h
+      oracleJournal(slot, "oracle-q h=" & h & " " & qs & "\n")
+    oracleJournal(slot, "oracle-ask id=" & $seat.nextId & " t=" & $currentTick & " q=" & h &
+        " " & $state & "\n")
+  (seat.nextId, "")
+
+proc settledAnswer*(slot: int, id: int32): tuple[settled: bool, answers: Table[string, OracleAnswer]] =
+  ## A request's answers once it has settled; none when it failed or its answers were dropped.
+  if seats[slot].inflight == id: return
+  result.settled = true
+  if id in seats[slot].answers: result.answers = seats[slot].answers[id].answers
+
 proc addOracleFunctions*(host: var Host, slot: int, strings: StringPool) =
   ## Registers the oracle API for one seat. String arguments are pool handles.
   if not seatsReady:
@@ -298,25 +336,9 @@ proc addOracleFunctions*(host: var Host, slot: int, strings: StringPool) =
   discard host.addFunction("oracleAsk", 0, proc(a: openArray[int32]): int32 =
     let draft = seat.draft
     seat.draft = newDraft()
-    if not oracleEnabled or seat.inflight != 0 or draft.questions.len == 0: return 0
-    if seat.asked and currentTick - seat.lastTick < oracleInterval.int32: return 0
+    if draft.questions.len == 0 or slot.busy.len > 0: return 0
     let (state, questions) = draft.draftParts()
-    let body = $(%*{"state": state, "questions": questions})
-    if body.len > MaxBodyBytes: return 0
-    inc seat.nextId
-    seat.inflight = seat.nextId; seat.asked = true; seat.lastTick = currentTick
-    pendingAsks.add OracleAsk(slot: slot, id: seat.nextId, body: body)
-    if oracleJournal != nil:
-      # The question text is fixed per build, so it is written once per distinct set and each
-      # ask names it by hash: a request is then `oracle-q` + `oracle-ask`, exactly as sent.
-      let qs = $questions
-      let h = questionsHash(qs)
-      if h notin seat.journaledQuestions:
-        seat.journaledQuestions.add h
-        oracleJournal(slot, "oracle-q h=" & h & " " & qs & "\n")
-      oracleJournal(slot, "oracle-ask id=" & $seat.nextId & " t=" & $currentTick & " q=" & h &
-          " " & $state & "\n")
-    seat.nextId, 68)
+    submitAsk(slot, state, questions).id, 68)
   discard host.addFunction("oracleReady", 0, proc(a: openArray[int32]): int32 =
     ## 0 when a fresh `oracleAsk` would be accepted, the ticks still to wait when the interval
     ## has not elapsed, and -1 when there is no oracle or this seat already has one in flight.

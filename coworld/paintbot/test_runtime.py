@@ -1,12 +1,14 @@
 """Host-boundary checks independent of the engine executable: seat staging, the bridge, the oracle."""
 
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent / "runtime"))
@@ -703,19 +705,36 @@ def _seat_document(root, files):
     return doc
 
 
+def _zip(files):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return out.getvalue()
+
+
 def _stand_in_engine(root, ticks=1, ask_on_tick=()):
     """An engine that records what the host staged for it and every bridge reply, then exits 0.
 
-    It writes {staged, contents (slot -> sha256 of the staged file), replies, env} to root/out.json.
+    It writes {staged, contents (slot -> sha256 of the staged file), siblings, replies, env} to root/out.json.
     """
     engine = root / "engine"
     engine.write_text(
         "#!/usr/bin/env python3\n"
-        "import hashlib, json, os, socket\n"
+        "import hashlib, json, os, socket, sys\n"
+        "if len(sys.argv) > 1:  # --check-coglet:<source>\n"
+        "    code = open(sys.argv[1].partition(':')[2] + '.step.wasm', 'rb').read()\n"
+        "    while b'spin' in code: pass\n"
+        "    if b'hoard' in code: bytearray(1 << 31)\n"
+        "    if b'refused' in code: print('step.wasm: no')\n"
+        "    sys.exit(b'refused' in code)\n"
         "from urllib.parse import unquote, urlsplit\n"
         "path = lambda uri: unquote(urlsplit(uri).path)\n"
         "doc = json.load(open(path(os.environ['COGAME_PLAYER_SEATS_URI'])))\n"
         "contents = {str(s['slot']): hashlib.sha256(open(path(s['file_uri']), 'rb').read()).hexdigest() for s in doc['seats']}\n"
+        "staging = os.path.dirname(path(doc['seats'][0]['file_uri']))\n"
+        "siblings = {n: hashlib.sha256(open(os.path.join(staging, n), 'rb').read()).hexdigest()\n"
+        "            for n in os.listdir(staging) if n.startswith('player-') and not n.endswith('.bas')}\n"
         "s = socket.socket(fileno=int(os.environ['PW_POLICY_FD']))\n"
         "f = s.makefile('rw')\n"
         "body = {'state': 's', 'questions': {'q': {'type': 'noul', 'instructions': '?'}}}\n"
@@ -724,7 +743,7 @@ def _stand_in_engine(root, ticks=1, ask_on_tick=()):
         f"    asks = [{{'slot': 1, 'id': tick + 1, 'body': body}}] if tick in {tuple(ask_on_tick)!r} else []\n"
         "    f.write(json.dumps({'rulesVersion': 36, 'tick': tick, 'oracle': asks}) + '\\n'); f.flush()\n"
         "    replies.append(json.loads(f.readline()))\n"
-        "out = {'staged': doc, 'contents': contents, 'replies': replies,\n"
+        "out = {'staged': doc, 'contents': contents, 'replies': replies, 'siblings': siblings,\n"
         "       'env': [os.environ.get('PW_ORACLE'), os.environ.get('PW_ORACLE_INTERVAL')]}\n"
         f"open({str(root / 'out.json')!r}, 'w').write(json.dumps(out))\n"
     )
@@ -733,7 +752,7 @@ def _stand_in_engine(root, ticks=1, ask_on_tick=()):
 
 
 class SeatStagingTests(unittest.TestCase):
-    """Every seat is a BASIC source file; anything else forfeits that seat alone and the episode still runs."""
+    """Every seat is a BASIC source file or a package; anything else forfeits that seat alone and the episode still runs."""
 
     def _run(self, files):
         import host
@@ -779,8 +798,79 @@ class SeatStagingTests(unittest.TestCase):
     def test_a_wasm_module_is_forfeited_and_the_other_seats_keep_their_source(self):
         out = self._run({7: b"\x00asm\x01\x00\x00\x00" + b"\x00" * 40})
         self._assert_forfeited(
-            out, 7, "Policy initialization failed: WASM modules are no longer accepted; submit a BASIC source file"
+            out,
+            7,
+            "Policy initialization failed: A bare WASM module is not a policy; "
+            "submit BASIC source or a ZIP of a Coglet package",
         )
+
+    def test_a_coglet_package_is_staged_beside_an_idle_source(self):
+        code, manifest = b"\0asm code", b'{"id": 1}'
+        out = self._run({4: _zip({"step.wasm": code, "manifest.json": manifest, "provenance.cbor": b"x"})})
+        self.assertEqual((out["rc"], out["failure"]), (0, None))
+        seat = out["staged"]["seats"][4]
+        self.assertTrue(seat["file_uri"].endswith("/player-4.bas"))
+        self.assertEqual(out["contents"]["4"], hashlib.sha256(IDLE_STUB).hexdigest())
+        self.assertEqual(seat["content_hash"], "sha256:" + out["contents"]["4"])
+        self.assertEqual(
+            out["siblings"],
+            {
+                "player-4.bas.step.wasm": hashlib.sha256(code).hexdigest(),
+                "player-4.bas.coglet.json": hashlib.sha256(manifest).hexdigest(),
+            },
+        )
+
+    def test_a_bad_coglet_package_is_forfeited(self):
+        import coglet_package
+
+        layout = "a Coglet package holds step.wasm and manifest.json at its top level"
+        good = {"step.wasm": b"\0asm", "manifest.json": b"{}"}
+        for files, why in (
+            ({"step.wasm": b"\0asm"}, layout),
+            (good | {"../x": b""}, layout),
+            (good | {"step.wasm": b"text"}, "step.wasm is not a WebAssembly module"),
+            (good | {"manifest.json": b"{"}, "manifest.json is not JSON"),
+            (good | {"step.wasm": b"\0asm" + bytes(4 * 1024 * 1024)}, "step.wasm exceeds 4096 KiB"),
+        ):
+            with self.subTest(why), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(coglet_package.CogletRejected) as raised:
+                    coglet_package.stage_coglet(_zip(files), Path(tmp) / "player-2.bas")
+                self.assertEqual((str(raised.exception), os.listdir(tmp)), (why, []))
+        out = self._run({2: _zip({"step.wasm": b"\0asm"})})
+        self._assert_forfeited(out, 2, "Policy initialization failed: " + layout)
+
+    def test_a_coglet_the_engine_cannot_load_is_forfeited(self):
+        import coglet_package
+
+        slow = "step.wasm takes too much time or memory to compile"
+        with patch.object(coglet_package, "CHECK_CPU_SECONDS", 1):
+            for code, why in (
+                (b"\0asm refused", "step.wasm: no"),
+                (b"\0asm spin", slow),
+                (b"\0asm hoard", "the Coglet cannot be loaded"),
+            ):
+                if b"hoard" in code and sys.platform != "linux":
+                    continue  # the memory limit is set on Linux only
+                with self.subTest(why):
+                    out = self._run({2: _zip({"step.wasm": code, "manifest.json": b"{}"})})
+                    self._assert_forfeited(out, 2, "Policy initialization failed: " + why)
+
+    def test_seats_with_the_same_coglet_are_checked_once(self):
+        import host
+
+        for problem in (None, "no"):
+            package = _zip({"step.wasm": b"\0asm", "manifest.json": b"{}"})
+            with self.subTest(problem), patch.object(host, "coglet_problem", return_value=problem) as check:
+                out = self._run({slot: package for slot in range(4)})
+                self.assertEqual((check.call_count, out["failure"] is None), (1, problem is None))
+
+    def test_a_zip_too_large_for_a_coglet_is_not_opened(self):
+        import coglet_package
+
+        package = _zip({"step.wasm": b"\0asm", "manifest.json": b"{}"})
+        self.assertTrue(coglet_package.is_coglet_package(package))
+        with patch.object(coglet_package, "MAX_PACKAGE", len(package) - 1):
+            self.assertFalse(coglet_package.is_coglet_package(package))
 
     def test_a_non_utf8_or_oversize_source_is_forfeited(self):
         with self.subTest("not UTF-8"):

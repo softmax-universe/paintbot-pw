@@ -4,6 +4,7 @@ import polyworld/[cli, tapes]
 import sim, bots, controls, kinship, match_config
 export match_config
 when defined(coworld): import polyworld/coworld
+when defined(coworld): from coglet_seat import checkCogletSeat
 
 type
   Frame* = object
@@ -608,6 +609,9 @@ proc newLiveWorld*(seed, maximumTicks: int32): World =
   newWorld(seed, maximumTicks)
 proc setup*() =
   when defined(coworld):
+    # The host first loads each Coglet in a process with limits (runtime/coglet_package.py).
+    for arg in commandLineParams():
+      if arg.startsWith("--check-coglet:"): checkCogletSeat(arg["--check-coglet:".len..^1])
     # The seat count is the game config's roster: one player token per seat.
     let configText = readLocal(getEnv("COGAME_CONFIG_URI"))
     configureSeats(parseJson(configText){"tokens"}.len)
@@ -670,7 +674,7 @@ proc setup*() =
     recording.seats = Seats.int32
     recording.names = newSeq[string](Seats)
     recording.endTick = world.endTick
-    players = loadBots(options.botGroups, options.playerSlot)
+    players = loadBots(options.botGroups, options.playerSlot, options.seed)
     for i in 0..<Seats:
       recording.names[i] = if i == options.playerSlot-1: "You" else: "Bot " & $(i+1)
     when defined(coworld):

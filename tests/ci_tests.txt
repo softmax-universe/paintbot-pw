@@ -169,5 +169,7 @@ python tests/test_paintbot_art.py
 nim r -d:headless -d:pwTraining tests/test_paintbot_bassy.nim
 nim r -d:headless -d:pwTraining -d:bassyNoJit tests/test_paintbot_bassy.nim
 nim r tests/test_annotations.nim
+# Coglet seats, against a stand-in library that the test builds itself.
+[posix-only] nim r tests/test_paintbot_coglet_seat.nim
 
 [posix-only] python coworld/paintbot/test_annotations.py
