@@ -35,6 +35,17 @@ type
     w: ptr World
     slot: int
     epoch: int
+  TickSight* = object
+    ## What seats see of one unchanged world, each answer computed on first use: which bodies
+    ## (vision), which body stands for each identity (bodies), which pickup spots (pickups), and
+    ## in a kept memo the teams.view.1 rows already encoded (rows). beginViews clears it, unless
+    ## the caller vouches (`valid`) that the world has not changed since it was filled.
+    valid*: bool
+    seats, spots, rowWidth: int
+    vision, pickups: seq[int8]  # 0 unknown, 1 seen, -1 not
+    bodies: seq[int16]          # 0 unknown, else body + 2 (1: nobody)
+    rowReady: seq[bool]
+    rows: seq[float32]
   ViewAgent* = object
     ## One entry of `agentsNear`: what nearAgentId/X/Y/Hp/Team report for it.
     identity*, x*, z*, hp*, team*: int32
@@ -57,7 +68,8 @@ when defined(pwTraining):
     heard* {.threadvar.}: seq[seq[HeardMessage]]
   var viewWorld {.threadvar.}: ptr World
   var viewEpoch {.threadvar.}: int
-  var visionCache {.threadvar.}: seq[seq[int8]]
+  var ownSight {.threadvar.}: TickSight
+  var sight {.threadvar.}: ptr TickSight
   var nearGrid {.threadvar.}: NearGrid
   var nearLists {.threadvar.}: seq[seq[NearAgent]]
 else:
@@ -66,19 +78,33 @@ else:
     heard*: seq[seq[HeardMessage]]
   var viewWorld: ptr World
   var viewEpoch: int
-  var visionCache: seq[seq[int8]]
+  var ownSight: TickSight
+  var sight: ptr TickSight
   var nearGrid: NearGrid
   var nearLists: seq[seq[NearAgent]]
 
-proc beginViews*(w: World) =
+proc clear(s: var TickSight, w: World) =
+  template zeroed(field: untyped, n: int) =
+    field.setLen(n)
+    if n > 0: zeroMem(addr field[0], n*sizeof(field[0]))
+  s.seats = Seats
+  s.spots = w.pickups.len
+  zeroed(s.vision, Seats*Seats)
+  zeroed(s.bodies, Seats*Seats)
+  zeroed(s.pickups, Seats*s.spots)
+  zeroed(s.rowReady, Seats)
+
+proc beginViews*(w: World, kept: ptr TickSight = nil) =
   ## Starts a tick of views on `w` (the unchanged pre-step world every seat of the tick reads):
-  ## clears the vision cache and the near grid and lists. Every view built before is stale.
+  ## clears the sight memo and the near grid and lists. Every view built before is stale.
+  ## `kept` is a memo the caller owns: it is reused as it stands while `valid`, which the
+  ## caller must withdraw before anything changes the world or the rules it was filled under.
   viewWorld = unsafeAddr w
   inc viewEpoch
-  visionCache.setLen(Seats)
-  for row in visionCache.mitems:
-    row.setLen(Seats)
-    for v in row.mitems: v = 0
+  sight = if kept.isNil: addr ownSight else: kept
+  if kept.isNil or not kept.valid or kept.seats != Seats or kept.spots != w.pickups.len:
+    sight[].clear(w)
+    sight.valid = not kept.isNil
   nearGrid.built = false
   nearLists.setLen(Seats)
   for l in nearLists.mitems: l.setLen(0)
@@ -98,13 +124,12 @@ proc slot*(v: SeatView): int = v.slot
 # ---------------------------------------------------------------------------------------
 # Identity resolution: one body per identity, the nearer when two bodies share it.
 proc cachedVisible(v: SeatView, body: int): bool =
-  if visionCache[v.slot][body] == 0:
-    visionCache[v.slot][body] = if v.world.visible(v.slot, body): 1 else: -1
-  visionCache[v.slot][body] == 1
+  let known = addr sight.vision[v.slot*Seats+body]
+  if known[] == 0: known[] = if v.world.visible(v.slot, body): 1 else: -1
+  known[] == 1
 
-proc bodyForSeat(v: SeatView, identity: int): int =
+proc resolveBody(v: SeatView, identity: int): int =
   let observer = v.slot
-  if identity notin 0..<Seats: return -1
   if identity == observer: return observer
   result = -1
   for body in 0..<Seats:
@@ -114,6 +139,27 @@ proc bodyForSeat(v: SeatView, identity: int): int =
     # nearer body under their shared identity. No real-seat side channel.
     if result < 0 or distance2(v.world.cogs[observer].pos, v.world.cogs[body].pos) <
         distance2(v.world.cogs[observer].pos, v.world.cogs[result].pos): result = body
+
+proc bodyForSeat(v: SeatView, identity: int): int =
+  if identity notin 0..<Seats: return -1
+  assert v.epoch == viewEpoch, "stale SeatView (a later beginViews started another tick)"
+  let known = addr sight.bodies[v.slot*Seats+identity]
+  if known[] == 0: known[] = int16(v.resolveBody(identity)+2)
+  known[].int-2
+
+proc keptRow*(v: SeatView, output: var openArray[float32]): bool =
+  ## Copies the seat's row out of a kept memo when this world's encode already stored it.
+  if not sight.valid or sight.rowWidth != output.len or not sight.rowReady[v.slot]: return false
+  copyMem(addr output[0], addr sight.rows[v.slot*output.len], output.len*sizeof(float32))
+  true
+proc keepRow*(v: SeatView, output: openArray[float32]) =
+  if not sight.valid: return
+  if sight.rowWidth != output.len or sight.rows.len != Seats*output.len:
+    sight.rowWidth = output.len
+    sight.rows.setLen(Seats*output.len)
+    for ready in sight.rowReady.mitems: ready = false
+  copyMem(addr sight.rows[v.slot*output.len], unsafeAddr output[0], output.len*sizeof(float32))
+  sight.rowReady[v.slot] = true
 
 proc visible*(v: SeatView, identity: int): int32 = int32(v.bodyForSeat(identity) >= 0)
 
@@ -397,8 +443,10 @@ proc deliverSpeech*(w: World) =
 # Pickups, hearts, glory and the scoreboard.
 proc pickupCount*(v: SeatView): int32 = v.world.pickups.len.int32
 proc pickupSeen(v: SeatView, i: int): bool =
-  i >= 0 and i < v.world.pickups.len and v.world.pickups[i].readyAt <= v.world.tick and
-    v.world.canSeePoint(v.slot, v.world.pickups[i].pos)
+  if i < 0 or i >= v.world.pickups.len or v.world.pickups[i].readyAt > v.world.tick: return false
+  let known = addr sight.pickups[v.slot*sight.spots+i]
+  if known[] == 0: known[] = if v.world.canSeePoint(v.slot, v.world.pickups[i].pos): 1 else: -1
+  known[] == 1
 proc pickupVisible*(v: SeatView, i: int): int32 = int32(v.pickupSeen(i))
 proc pickupX*(v: SeatView, i: int): int32 = (if v.pickupSeen(i): v.world.pickups[i].pos.x else: -1'i32)
 proc pickupY*(v: SeatView, i: int): int32 = (if v.pickupSeen(i): v.world.pickups[i].pos.z else: -1'i32)

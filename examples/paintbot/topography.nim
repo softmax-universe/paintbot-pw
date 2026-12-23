@@ -153,7 +153,7 @@ proc forestHeight*(x,z:int):int =
   let edge=max(max(0,max(-x,x-6400)),max(0,max(-z,z-4000)))
   height*min(edge,500) div 500
 proc islandMargin*(x,z:int):int
-proc forestLots*():seq[tuple[x,z,radius:int]] =
+proc findForestLots():seq[tuple[x,z,radius:int]] =
   if activeMap() >= 0: return # a map carries its own cover
   # Jittered groves, not a wall: trails and objective clearings stay open.
   for z in countup((if expandedIsland: -2700 else: -1000),(if expandedIsland:6700 else:4800),400):
@@ -171,6 +171,19 @@ proc forestLots*():seq[tuple[x,z,radius:int]] =
       if (x+z) mod 3==0:continue
       result.add (px,pz,55+(abs(x+z) mod 30))
       if symmetricTerrain:result.add (6400-px,4000-pz,55+(abs(x+z) mod 30))
+when defined(pwTraining):
+  proc terrainFlagsKey(): int
+  var knownLots {.threadvar.}: seq[tuple[key: int, lots: seq[tuple[x,z,radius:int]]]]
+  proc forestLots*(): seq[tuple[x,z,radius:int]] =
+    ## The groves are a function of the terrain flags: every match under them starts with the same ones.
+    if activeMap() >= 0: return # a map carries its own cover
+    let key = terrainFlagsKey()
+    for known in knownLots:
+      if known.key == key: return known.lots
+    result = findForestLots()
+    knownLots.add (key, result)
+else:
+  proc forestLots*(): seq[tuple[x,z,radius:int]] = findForestLots()
 proc wildernessHeight*(x,z:int):int =
   if not wilderness or (x>=0 and x<=6400 and z>=0 and z<=4000):return 0
   if deepWilderness:return forestHeight(x,z)
@@ -231,6 +244,10 @@ when defined(pwTraining):
       cells: array[TerrainCacheBlock*TerrainCacheBlock, TerrainCell]
     TerrainTable = object
       key: int
+      # Each computed block's bounds side by side (packBounds; 0 = not known here), so a ray
+      # settles most samples without touching the 16 KiB blocks, whose headers also collide
+      # in the cache.
+      bounds: array[TerrainCacheBlocksX*TerrainCacheBlocksZ, Atomic[uint32]]
       blocks: array[TerrainCacheBlocksX*TerrainCacheBlocksZ, Atomic[ptr TerrainBlock]]
   # One per flag combination and map (the island's own terrain is map slot 0).
   var terrainTables: array[2048*(MapNames.len+1+MaxTrainingMaps), Atomic[ptr TerrainTable]]
@@ -267,6 +284,8 @@ when defined(pwTraining):
     doAssert height >= low(int16) and height <= high(int16) and
       margin >= low(int16) and margin <= high(int16), "terrain outside int16"
     TerrainCell(height: int16(height), margin: int16(margin))
+  proc packBounds(b: ptr TerrainBlock): uint32 =
+    uint32(cast[uint16](b.maxHeight)) or uint32(cast[uint16](b.minMargin)) shl 16
   proc newTerrainBlock(table: ptr TerrainTable, index: int): ptr TerrainBlock =
     ## Computes every cell and the block's bounds, then publishes it; the first publisher
     ## wins and a loser frees its identical copy.
@@ -282,6 +301,7 @@ when defined(pwTraining):
         entry.maxHeight = max(entry.maxHeight, cell.height)
         entry.minMargin = min(entry.minMargin, cell.margin)
     var expected: ptr TerrainBlock = nil
+    table.bounds[index].store(packBounds(entry), moRelaxed) # the same value whoever wins
     if table.blocks[index].compareExchange(expected, entry, moAcquireRelease, moAcquire):
       return entry
     deallocShared(entry)
@@ -299,6 +319,24 @@ when defined(pwTraining):
     let index = (cz div TerrainCacheBlock)*TerrainCacheBlocksX+cx div TerrainCacheBlock
     result = table.blocks[index].load(moAcquire)
     if result == nil: result = newTerrainBlock(table, index)
+  const TerrainBlockCount* = TerrainCacheBlocksX*TerrainCacheBlocksZ
+  proc terrainTabled*(x, z: int): bool {.inline.} =
+    ## Whether (x, z) lies in the tabled span (terrainBlockAt answers it, off a generated map).
+    x >= TerrainCacheMinX and z >= TerrainCacheMinZ and
+      x < TerrainCacheMinX+TerrainCacheBlocksX*TerrainCacheBlock and
+      z < TerrainCacheMinZ+TerrainCacheBlocksZ*TerrainCacheBlock
+  proc terrainBlockIndex*(x, z: int): int {.inline.} =
+    ## The index of the block holding a tabled point (unsigned arithmetic: a shift each).
+    int((uint32(z-TerrainCacheMinZ) div TerrainCacheBlock)*TerrainCacheBlocksX+
+      uint32(x-TerrainCacheMinX) div TerrainCacheBlock)
+  type TerrainBounds* = ptr UncheckedArray[Atomic[uint32]]
+  proc terrainBounds*(): TerrainBounds =
+    ## The bounds of the thread's table, by terrainBlockIndex, for blockMayMatter.
+    cast[TerrainBounds](terrainTable().bounds[0].addr)
+  proc blockMayMatter*(bounds: TerrainBounds, index, eye: int): bool {.inline.} =
+    ## False only when no cell of the block has a coast margin under 40 or ground above eye.
+    let b = bounds[index].load(moRelaxed)
+    b == 0 or cast[int16](uint16(b shr 16)).int < 40 or cast[int16](uint16(b and 0xFFFF)).int > eye
   proc cellIn*(b: ptr TerrainBlock, x, z: int): TerrainCell {.inline.} =
     ## The cell of (x, z) in b, the block terrainBlockAt(x, z) returned.
     let cx = x-TerrainCacheMinX
@@ -412,6 +450,7 @@ when defined(pwTraining):
       if index < 0: continue
       var expected: ptr TerrainBlock = nil
       if table.blocks[index].compareExchange(expected, blocks[k].addr, moAcquireRelease, moAcquire):
+        table.bounds[index].store(packBounds(blocks[k].addr), moRelaxed)
         inc result
   proc terrainCacheResidentBlocks*(): int =
     ## Computed blocks across every table; each holds 16 KiB of cells.

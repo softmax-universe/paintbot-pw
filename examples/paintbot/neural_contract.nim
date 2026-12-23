@@ -495,6 +495,7 @@ proc encodeTeamsView*(v: SeatView, output: var openArray[float32]) =
   ##   Probe k (0..8) at 485 + 3k: the point self + flip * 200 * compass k (k = 0 self, 1..8
   ##     Directions[k-1]): 0 inside the map bounds, 1 wet, 2 dh
   if output.len != TeamsViewSize: raise newException(ValueError, "invalid neural observation dimensions")
+  if v.keptRow(output): return
   for i in 0..<output.len: output[i] = 0
   let side = v.selfTeam.int
   let flip = mapFlip(v.slot).float32
@@ -592,6 +593,7 @@ proc encodeTeamsView*(v: SeatView, output: var openArray[float32]) =
     output[o] = float32((px >= v.mapMinX and px <= v.mapMaxX and pz >= v.mapMinY and pz <= v.mapMaxY).int)
     output[o+1] = float32(v.waterAt(px, pz))
     output[o+2] = float32(v.terrainHeight(px, pz) - own) / hs
+  v.keepRow(output)
 
 # ---------------------------------------------------------------------------------------
 # Observation contract ffa.view.1: any seat count, variable-length entity sections.

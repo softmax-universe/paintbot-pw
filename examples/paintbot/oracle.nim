@@ -31,6 +31,7 @@ type
     ## array, so a criterion can carry several `examples`.
     extras: seq[seq[tuple[name, text: string]]]
   Draft = object
+    built: bool ## false until newDraft: a default Draft's tables cannot be iterated
     ints: OrderedTable[string, int32]
     texts: OrderedTable[string, string]
     notes: seq[string]
@@ -86,7 +87,7 @@ else:
 
 proc newDraft(): Draft =
   # Default-initialised OrderedTables cannot be iterated, so build every table explicitly.
-  Draft(ints: initOrderedTable[string, int32](), texts: initOrderedTable[string, string](),
+  Draft(built: true, ints: initOrderedTable[string, int32](), texts: initOrderedTable[string, string](),
       questions: initOrderedTable[string, Question]())
 
 proc newSeat(): Seat =
@@ -100,7 +101,10 @@ proc resetOracle*() =
 proc beginOracleTick*(tick: int32) =
   ## Drafts live for one decision only: the string pool that named them resets each tick.
   currentTick = tick
-  for s in seats.mitems: s.draft = newDraft()
+  for s in seats.mitems:
+    # Most seats never draft anything; an untouched draft is already a new one.
+    if not s.draft.built or s.draft.ints.len > 0 or s.draft.texts.len > 0 or
+        s.draft.notes.len > 0 or s.draft.questions.len > 0: s.draft = newDraft()
 
 proc drainOracleAsks*(): seq[OracleAsk] =
   ## Hands this tick's accepted requests to the bridge, oldest first.
