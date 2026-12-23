@@ -78,8 +78,6 @@ pub fn wake<H: Host>(ctx: &mut Context<'_, H>, bytes: &[u8]) -> Result<(), HostE
     for event in events(bytes) {
         let event = event?;
         match event.kind {
-            // Sent once, with the first view. Keep what you need of it in /data.
-            "paintbot.map" => {}
             "paintbot.view" => {
                 let view = read_view(event.payload)?;
                 let mut goal = fs::read_to_string(MEMORY)

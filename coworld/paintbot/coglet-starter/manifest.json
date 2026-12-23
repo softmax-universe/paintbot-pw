@@ -1,7 +1,7 @@
 {
   "version": "1.0",
   "id": "coglet:7061696e74626f742d737461727465722d636f676c65742d2d2d2d2d2d2d2d2d",
-  "subscriptions": ["paintbot.map", "paintbot.view"],
+  "subscriptions": ["paintbot.view"],
   "required_capabilities": ["paintbot.command"],
   "exclusive_outputs": [],
   "budgets": {

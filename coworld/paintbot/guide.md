@@ -1007,7 +1007,10 @@ in `required_capabilities`. Lists are flat: a list with rows of eight
 numbers holds row 0 in items 0 to 7. Values have the meaning of the BASIC query of the same name,
 and -1 stands for hidden or none.
 
-`paintbot.map` comes once, with the first view:
+`paintbot.map` comes once, with the first view. After a failed step it comes again. It takes up to
+850 KB on `big-deep-forest` and `big-twin-mesas`, and `coglet_guest_rust::cbor::events` alone uses
+more than a step's compute on it. Subscribe only if you need the map, and then read each value once,
+straight from a `Reader`. Try your Coglet on those two maps.
 
 | Field | Content |
 | --- | --- |
