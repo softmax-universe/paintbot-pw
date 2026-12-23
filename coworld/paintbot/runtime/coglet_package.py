@@ -12,8 +12,9 @@ LIMITS = {
     "manifest.json": 64 * 1024,
     "provenance.cbor": 64 * 1024,  # accepted because `coglet build` writes it; not used
 }
+MAX_PACKAGE = 5 * 1024 * 1024
 REQUIRED = {"step.wasm", "manifest.json"}
-CHECK_CPU_SECONDS = 5  # an ordinary Coglet takes about 0.2
+CHECK_CPU_SECONDS = 3  # an ordinary Coglet takes about 0.2
 CHECK_DATA_BYTES = 1024 * 1024 * 1024  # and 35 MB
 CHECK_WALL_SECONDS = 20
 
@@ -23,7 +24,10 @@ class CogletRejected(ValueError):
 
 
 def is_coglet_package(data):
-    """Whether a ZIP is meant as a Coglet. Neural BASIC packages never hold a step.wasm."""
+    """Whether a ZIP is meant as a Coglet. Neural BASIC packages never hold a step.wasm. A ZIP that
+    is too large for one is not opened: listing a hostile one takes long."""
+    if len(data) > MAX_PACKAGE:
+        return False
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             return "step.wasm" in archive.namelist()
@@ -65,10 +69,11 @@ def _limit_check():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def check_coglet(engine, source):
-    """Load the Coglet staged beside `source` once in a process of its own. Compiling a hostile
-    module can take minutes or exhaust memory, which would end the match for every seat."""
-    slow = CogletRejected("step.wasm takes too much time or memory to compile")
+def coglet_problem(engine, source):
+    """Load the Coglet staged beside `source` once in a process of its own, and return why it cannot
+    be seated or None. Compiling a hostile module can take minutes or exhaust memory, which would
+    end the match for every seat."""
+    slow = "step.wasm takes too much time or memory to compile"
     try:
         check = subprocess.run(
             [engine, f"--check-coglet:{source}"],
@@ -79,8 +84,9 @@ def check_coglet(engine, source):
             preexec_fn=_limit_check,
         )
     except subprocess.TimeoutExpired:
-        raise slow from None
+        return slow
     if check.returncode < 0:
-        raise slow
+        return slow
     if check.returncode != 0:
-        raise CogletRejected(check.stdout.decode(errors="replace").strip()[:1000] or "the Coglet cannot be loaded")
+        return check.stdout.decode(errors="replace").strip()[:1000] or "the Coglet cannot be loaded"
+    return None

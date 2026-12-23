@@ -8,6 +8,7 @@ export oracle, seat_view
 const CogletSeats* = not (defined(pwTraining) or defined(emscripten) or defined(replayIndexer))
 when CogletSeats:
   import coglet_seat
+  when defined(coworld): import std/sysrand
   export coglet_seat.CogletSeat
 when defined(coworld): import polyworld/coworld
 
@@ -229,8 +230,16 @@ proc loadBots*(groups:seq[BotGroup], playerSlot = 0'i32, matchSeed = 0'i32):seq[
     when defined(coworld):result[slot].output=playerPrinter(slot)
     when CogletSeats:
       try:
-        var rng = rndRng(matchSeed, slot)
-        result[slot].coglet = loadCogletSeat(paths[slot], slot, rng.next())
+        # A Coglet sees its whole seed, and could work back from one made from the match seed to
+        # that seed and all it decides, such as Heartland's hidden families. So a hosted seat's
+        # is random. A local game's comes from the match seed, to repeat the same match.
+        var seed: uint64
+        when defined(coworld):
+          for b in urandom(8): seed = seed shl 8 or b
+        else:
+          var rng = rndRng(matchSeed, slot)
+          seed = rng.next()
+        result[slot].coglet = loadCogletSeat(paths[slot], slot, seed)
         when defined(coworld):
           if not result[slot].coglet.isNil: result[slot].coglet.log = cogletLog(slot)
       except IOError, ValueError:

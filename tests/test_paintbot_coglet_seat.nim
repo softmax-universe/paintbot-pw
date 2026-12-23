@@ -151,6 +151,19 @@ suite "Coglet seats":
     check not bots[0].failed and bots[0].coglet.steps == 2 and bots[0].coglet.stopped == 4
     check "errors=4" in bots[0].coglet.telemetry
 
+  test "a seat that uses too much processor time sits out until it is paid back":
+    let bots = seat(%*[{"time_us": MaxSavedTimeUs + 2 * TimePerTickUs}, {"actions": [command(%*{"sneak": true})]}])
+    var log: string
+    bots[0].coglet.log = proc(text: string) = log.add text
+    let w = match()
+    var steps: seq[int]
+    for i in 0..3:
+      discard bots.decide(w)
+      steps.add bots[0].coglet.steps
+    check steps == [1, 1, 2, 3]
+    check bots[0].coglet.satOut == 1 and "sitting out" in log
+    check "sat_out=1" in bots[0].coglet.telemetry
+
   test "a model request goes to the advisor and its answer comes back":
     let ask = %*{"id": repeat('1', 32), "correlation_id": repeat('2', 32), "input": {"state": {"hp": 3},
       "questions": {"q": {"type": "noul", "instructions": "?"}}}}

@@ -2,7 +2,8 @@
 # Builds the Coglet and writes coglet.zip, the file to submit.
 set -eu
 cd "$(dirname "$0")"
-cargo build --release --locked
+# Paintbot refuses a module whose memory has no maximum, or one above 16 MiB.
+RUSTFLAGS="-Clink-arg=--max-memory=16777216" cargo build --release --locked --target wasm32-wasip1
 python3 - <<'PY'
 import zipfile
 

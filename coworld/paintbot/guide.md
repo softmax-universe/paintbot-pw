@@ -997,8 +997,8 @@ is a complete small policy with the build settings in place. `./package.sh` writ
 Each tick your cog is alive is one step: the engine calls your function with a list of events, and
 you answer with an action. A step runs in a fresh instance, so keep what you need in files under
 `/data`, which last for the match (at most 2 MiB). Anything you print goes to your seat's private
-log, 4 KiB a tick. There is no network, clock or outside randomness. The step's seed comes from the
-match seed and your seat.
+log, 4 KiB a tick. There is no network, clock or outside randomness. The seed is
+random for your seat, stays the same for the whole match and tells nothing about the match seed.
 
 ### Coglet events
 
@@ -1062,7 +1062,13 @@ a line that says how much you used. Memory is 16 MiB, and the module must declar
 over a limit, or one that crashes, does nothing: your cog gets no command that tick, `/data` stays
 as it was, and the next tick runs normally. The log shows the reason.
 
-A package that needs more than 5 seconds of processor time or 1 GiB to compile forfeits its seat. An
+Processor time is limited over the match: 2 ms a tick, of which a seat can save up to 100 ms. A seat
+that has used more sits out the next ticks until it is paid back. An ordinary policy takes about 0.5
+ms a tick, so this only matters if yours reads megabytes of memory or uses all of its compute on
+most ticks. A single step is stopped after 50 ms. The log's last line shows the mean and peak time
+of your steps, and how many ticks you sat out.
+
+A package that needs more than 3 seconds of processor time or 1 GiB to compile forfeits its seat. An
 ordinary one takes a fraction of a second. Very large functions, thousands of locals in one
 function, loops nested more than 50 deep, and functions with more than 32 parameters are refused at
 once. Each file in `/data` counts for 512 bytes besides its path and content.

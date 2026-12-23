@@ -20,13 +20,21 @@ const
   ViewEvent = "paintbot.view"
   ReplyEvent = "llm.reply"
   Compute = 12_000_000
-    ## Wasmtime fuel for one step, about a unit per WebAssembly instruction: 1 to 4 ms.
+    ## Wasmtime fuel for one step, about a unit per WebAssembly instruction. Ordinary code
+    ## takes 1 to 4 ms for it, but loads that miss the cache take over 100 ms.
+  WallTimeUs = 50_000
+  TimePerTickUs* = 2_000
+    ## Processor time a seat earns each tick. Even if 16 seats use all of it and never step on
+    ## the same tick, that is 32 ms of a tick's 41.7. An ordinary Coglet uses about 0.5 ms.
+  MaxSavedTimeUs* = 100_000
+    ## The most a seat can save, and what it starts with: the first step reads the map.
   ## What every Coglet may use in one step. Compute is the limit that decides, the same on
-  ## every machine. `wall_time_us` only stops a step that hangs in some other way.
+  ## every machine. `wall_time_us` only stops a step that hangs in some other way. What a
+  ## seat uses over many ticks is limited by its processor time (`TimePerTickUs`).
   Config = $(%*{
     "grants": [CommandCapability, "llm.complete"],
     "events": [MapEvent, ViewEvent, ReplyEvent],
-    "compute": Compute, "wall_time_us": 100_000,
+    "compute": Compute, "wall_time_us": WallTimeUs,
     "memory_pages": 256, "stack_bytes": 262144, "host_bytes": 8 * 1024 * 1024,
     "outputs": 8, "data_bytes": 2 * 1024 * 1024, "log_bytes": 4096})
   TerrainStep* = 100 ## distance between the terrain heights in the map event
@@ -50,7 +58,7 @@ type
     subscribes: proc(seat: Handle, kind: cstring, len: csize_t): int32 {.cdecl, gcsafe, raises: [].}
     stepAll: proc(turns: ptr Turn, count: csize_t, time: uint64) {.cdecl, gcsafe, raises: [].}
     output: proc(seat: Handle, kind: int32, index: csize_t, len: ptr csize_t): ptr UncheckedArray[char] {.cdecl, gcsafe, raises: [].}
-    compute: proc(seat: Handle): uint64 {.cdecl, gcsafe, raises: [].}
+    compute, timeUs: proc(seat: Handle): uint64 {.cdecl, gcsafe, raises: [].}
   Output = enum
     actionOutput = 0, llmOutput = 1, logOutput = 2, errorOutput = 3
   Ask = object
@@ -74,6 +82,9 @@ type
     asks: seq[Ask]
     steps*, stopped*: int       ## steps run, and those that were stopped without effect
     compute*, peakCompute*: uint64
+    timeUs*, peakTimeUs*: int64 ## processor time
+    savedTimeUs: int64   ## what it may still use; below 0 the seat sits out until it is paid back
+    satOut*: int         ## ticks it sat out
     log*: proc(text: string) {.closure.}
 
 var api: Api
@@ -92,6 +103,7 @@ proc loadApi() =
   bindProc(stepAll, "coglet_seat_step_all")
   bindProc(output, "coglet_seat_output")
   bindProc(compute, "coglet_seat_compute")
+  bindProc(timeUs, "coglet_seat_time_us")
   apiLoaded = true
 
 proc loadCogletSeat*(sourcePath: string, slot: int, seed: uint64): CogletSeat =
@@ -108,7 +120,7 @@ proc loadCogletSeat*(sourcePath: string, slot: int, seed: uint64): CogletSeat =
     Config.cstring, Config.len.csize_t, seed, reason.cstring, reason.len.csize_t)
   if pointer(handle).isNil: raise newException(ValueError, $reason.cstring)
   proc wants(kind: string): bool = api.subscribes(handle, kind.cstring, kind.len.csize_t) != 0
-  CogletSeat(slot: slot, handle: handle, wantsMap: wants(MapEvent), wantsView: wants(ViewEvent),
+  CogletSeat(slot: slot, handle: handle, savedTimeUs: MaxSavedTimeUs, wantsMap: wants(MapEvent), wantsView: wants(ViewEvent),
     wantsReplies: wants(ReplyEvent))
 
 proc checkCogletSeat*(sourcePath: string) {.noreturn.} =
@@ -309,6 +321,17 @@ proc complain(seat: CogletSeat, tick: int32, message: string) =
     seat.log("\n[tick " & $tick & ": " & message & "]\n")
     if seat.stopped == MaxLoggedErrors: seat.log("[further errors are counted but not logged]\n")
 
+proc sitsOut(seat: CogletSeat, tick: int32): bool =
+  ## Whether the seat has used too much processor time to run this tick. This keeps a slow
+  ## Coglet from holding up the match for the other seats.
+  seat.savedTimeUs = min(seat.savedTimeUs + TimePerTickUs, MaxSavedTimeUs)
+  result = seat.savedTimeUs < 0
+  if result:
+    inc seat.satOut
+    if seat.satOut == 1 and seat.log != nil:
+      seat.log("\n[tick " & $tick & ": sitting out. Your steps take more than " & $(TimePerTickUs div 1000) &
+        " ms of processor time a tick on average, so some ticks are skipped]\n")
+
 proc prepare(seat: CogletSeat, v: SeatView, time: uint64) =
   ## Writes the tick's events to `batch`.
   var events: string
@@ -339,6 +362,10 @@ proc finish(seat: CogletSeat, tick: int32, stopped: bool): CogletCommand =
   let compute = api.compute(seat.handle)
   seat.compute += compute
   seat.peakCompute = max(seat.peakCompute, compute)
+  let time = api.timeUs(seat.handle).int64
+  seat.timeUs += time
+  seat.peakTimeUs = max(seat.peakTimeUs, time)
+  seat.savedTimeUs -= time
   if seat.log != nil:
     for text in seat.outputs(logOutput):
       if text.len > 0: seat.log(text)
@@ -373,6 +400,7 @@ proc decideAll*(seats: openArray[(CogletSeat, SeatView)]): seq[CogletCommand] =
   var turns: seq[Turn]
   var owners: seq[int]
   for i, (seat, view) in seats:
+    if seat.sitsOut(tick): continue
     seat.prepare(view, time)
     if seat.batch.len == 0: continue
     turns.add Turn(seat: seat.handle, events: seat.batch.cstring, eventsLen: seat.batch.len.csize_t)
@@ -385,4 +413,6 @@ proc telemetry*(seat: CogletSeat): string =
   ## The seat log's closing line: what the Coglet used of its budget, and how often it failed.
   "coglet steps=" & $seat.steps & " errors=" & $seat.stopped &
     " mean_compute=" & $(seat.compute div max(seat.steps, 1).uint64) &
-    " peak_compute=" & $seat.peakCompute & " compute_limit=" & $Compute
+    " peak_compute=" & $seat.peakCompute & " compute_limit=" & $Compute &
+    " mean_time_us=" & $(seat.timeUs div max(seat.steps, 1)) & " peak_time_us=" & $seat.peakTimeUs &
+    " sat_out=" & $seat.satOut

@@ -56,12 +56,12 @@ dependencies = [
 [[package]]
 name = "coglet-decision-core"
 version = "0.1.0"
-source = "git+https://github.com/softmax-universe/coglet?rev=b93a80628f8d5ff0de41edd0b038fe500659ddd7#b93a80628f8d5ff0de41edd0b038fe500659ddd7"
+source = "git+https://github.com/softmax-universe/coglet?rev=dfdabb617962e9cf87713be18f4fba70ac435147#dfdabb617962e9cf87713be18f4fba70ac435147"
 
 [[package]]
 name = "coglet-guest-macros"
 version = "0.1.0"
-source = "git+https://github.com/softmax-universe/coglet?rev=b93a80628f8d5ff0de41edd0b038fe500659ddd7#b93a80628f8d5ff0de41edd0b038fe500659ddd7"
+source = "git+https://github.com/softmax-universe/coglet?rev=dfdabb617962e9cf87713be18f4fba70ac435147#dfdabb617962e9cf87713be18f4fba70ac435147"
 dependencies = [
  "quote",
  "syn 2.0.119",
@@ -70,7 +70,7 @@ dependencies = [
 [[package]]
 name = "coglet-guest-rust"
 version = "0.1.0"
-source = "git+https://github.com/softmax-universe/coglet?rev=b93a80628f8d5ff0de41edd0b038fe500659ddd7#b93a80628f8d5ff0de41edd0b038fe500659ddd7"
+source = "git+https://github.com/softmax-universe/coglet?rev=dfdabb617962e9cf87713be18f4fba70ac435147#dfdabb617962e9cf87713be18f4fba70ac435147"
 dependencies = [
  "coglet-decision-core",
  "coglet-guest-macros",
@@ -84,7 +84,7 @@ dependencies = [
 [[package]]
 name = "coglet-types"
 version = "0.1.0"
-source = "git+https://github.com/softmax-universe/coglet?rev=b93a80628f8d5ff0de41edd0b038fe500659ddd7#b93a80628f8d5ff0de41edd0b038fe500659ddd7"
+source = "git+https://github.com/softmax-universe/coglet?rev=dfdabb617962e9cf87713be18f4fba70ac435147#dfdabb617962e9cf87713be18f4fba70ac435147"
 dependencies = [
  "ciborium",
  "regex",

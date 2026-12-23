@@ -855,6 +855,23 @@ class SeatStagingTests(unittest.TestCase):
                     out = self._run({2: _zip({"step.wasm": code, "manifest.json": b"{}"})})
                     self._assert_forfeited(out, 2, "Policy initialization failed: " + why)
 
+    def test_seats_with_the_same_coglet_are_checked_once(self):
+        import host
+
+        for problem in (None, "no"):
+            package = _zip({"step.wasm": b"\0asm", "manifest.json": b"{}"})
+            with self.subTest(problem), patch.object(host, "coglet_problem", return_value=problem) as check:
+                out = self._run({slot: package for slot in range(4)})
+                self.assertEqual((check.call_count, out["failure"] is None), (1, problem is None))
+
+    def test_a_zip_too_large_for_a_coglet_is_not_opened(self):
+        import coglet_package
+
+        package = _zip({"step.wasm": b"\0asm", "manifest.json": b"{}"})
+        self.assertTrue(coglet_package.is_coglet_package(package))
+        with patch.object(coglet_package, "MAX_PACKAGE", len(package) - 1):
+            self.assertFalse(coglet_package.is_coglet_package(package))
+
     def test_a_non_utf8_or_oversize_source_is_forfeited(self):
         with self.subTest("not UTF-8"):
             out = self._run({3: b"\xff\xfe idle = 1\n"})

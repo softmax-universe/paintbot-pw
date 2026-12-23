@@ -20,7 +20,7 @@ RUN apt-get update \
 RUN curl -fsSL https://static.rust-lang.org/rustup/rustup-init.sh | sh -s -- -y --profile minimal --default-toolchain none
 ENV PATH=/root/.cargo/bin:$PATH
 # Keep equal to the rev in coglet-starter/Cargo.toml.
-ARG COGLET_REV=b93a80628f8d5ff0de41edd0b038fe500659ddd7
+ARG COGLET_REV=dfdabb617962e9cf87713be18f4fba70ac435147
 WORKDIR /coglet
 RUN git init -q && git fetch -q --depth 1 https://github.com/softmax-universe/coglet "$COGLET_REV" \
     && git checkout -q FETCH_HEAD \

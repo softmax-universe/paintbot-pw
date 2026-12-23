@@ -1,5 +1,5 @@
 ## A stand-in for Coglet's `libcoglet_seat`, built by test_paintbot_coglet_seat.nim. The seat's
-## "module" is a JSON list with what each step does: {"actions", "llm", "log", "error"}. The
+## "module" is a JSON list with what each step does: {"actions", "llm", "log", "error", "time_us"}. The
 ## events of every step are appended to the file $COGLET_STUB_EVENTS as JSON lines.
 import std/[json, os]
 import ../examples/paintbot/cbor
@@ -7,6 +7,7 @@ import ../examples/paintbot/cbor
 type Seat = ref object
   steps, manifest: JsonNode
   step: int
+  timeUs: uint64
   outputs: array[4, seq[string]]
 
 proc text(data: ptr UncheckedArray[char], len: csize_t): string =
@@ -24,6 +25,7 @@ proc step(seat: Seat, events: string, time: uint64): bool =
   log.close()
   let step = if seat.step < seat.steps.len: seat.steps[seat.step] else: newJObject()
   inc seat.step
+  seat.timeUs = step{"time_us"}.getInt.uint64
   seat.outputs = [newSeq[string](), @[], @[step{"log"}.getStr], @[step{"error"}.getStr]]
   for kind, name in ["actions", "llm"]:
     for item in step{name}.getElems:
@@ -57,4 +59,5 @@ proc coglet_seat_output(seat: pointer, kind: int32, index: csize_t, len: ptr csi
   len[] = items[][index.int].len.csize_t
   if len[] == 0: cast[pointer](items) else: addr items[][index.int][0]
 proc coglet_seat_compute(seat: pointer): uint64 = 7
+proc coglet_seat_time_us(seat: pointer): uint64 = cast[Seat](seat).timeUs
 {.pop.}

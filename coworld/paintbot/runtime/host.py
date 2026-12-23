@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 from oracle import MAX_ANSWER, Oracle, flatten
-from coglet_package import CogletRejected, check_coglet, is_coglet_package, stage_coglet
+from coglet_package import CogletRejected, coglet_problem, is_coglet_package, stage_coglet
 from seats import MAX_SEATS, load_seats, verified_policy, write_json
 from neural_package import stage_package
 
@@ -98,7 +98,7 @@ def run(engine):
             dummy = tmp / "idle.bas"
             dummy.write_bytes(IDLE_SOURCE)
             staged = json.loads(json.dumps(doc))
-            checked_coglets = set()
+            coglet_problems = {}  # package hash -> why it was refused, or None: seats often share a package
             for seat in staged["seats"]:
                 slot = seat["slot"]
                 try:
@@ -107,9 +107,11 @@ def run(engine):
                     if is_coglet_package(data):
                         # The BASIC file is an idle stand-in: the engine runs the Coglet beside it.
                         stage_coglet(data, source)
-                        if data not in checked_coglets:  # seats often share a package
-                            check_coglet(engine, source)
-                            checked_coglets.add(data)
+                        package = hashlib.sha256(data).digest()
+                        if package not in coglet_problems:
+                            coglet_problems[package] = coglet_problem(engine, source)
+                        if coglet_problems[package]:
+                            raise CogletRejected(coglet_problems[package])
                         source.write_bytes(IDLE_SOURCE)
                         seat.update(
                             size_bytes=len(IDLE_SOURCE),
