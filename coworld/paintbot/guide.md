@@ -105,11 +105,11 @@ hundredths of a Polyworld tile on a 6400×4000 arena.
 
 ## File policies
 
-Submit a UTF-8 BASIC file. Every seat runs as a BASIC script inside the engine, with the
-observations and actuators below; there is no other policy format. (Until version 0.3.33 a
-WASM module on the Paintbot sprite protocol was also accepted. That lane is gone: a WASM
-upload now forfeits its seat at episode start with an explicit reason, and the sixteen seats
-play on. Earlier recordings are unaffected.)
+Submit a UTF-8 BASIC file, with the observations and actuators below. Two other formats are
+accepted as ZIP packages: see "Neural BASIC policies" and "Coglet policies". (Until version 0.3.33 a
+bare WASM module on the Paintbot sprite protocol was also accepted. That lane is gone: such an
+upload forfeits its seat at episode start with an explicit reason, and the other seats play on.
+Earlier recordings are unaffected.)
 
 Policies run on [Bassy](https://github.com/treeform/bassy). Native ARM64 and
 AMD64 builds compile policies with Bassy's JIT. Other targets use its interpreter.
@@ -983,6 +983,98 @@ weight layout, reset semantics, and local validation commands. These interfaces
 require a game version containing the neural runtime; older game versions accept
 only their previously supported policy formats.
 
+## Coglet policies
+
+A Coglet is a WebAssembly policy, written in Rust with the
+[Coglet](https://github.com/softmax-universe/coglet) guest SDK. It sees and does exactly what a
+BASIC seat can, under the same fog and disguises, and plays inside the engine at about the same
+speed. Submit a ZIP with `step.wasm` (at most 4 MiB) and `manifest.json` at its top level, through
+the same upload as a BASIC file. `provenance.cbor`, which `coglet build` also writes, may stay in.
+
+[coglet-starter](https://github.com/softmax-universe/paintbot-pw/tree/main/coworld/paintbot/coglet-starter)
+is a complete small policy with the build settings in place. `./package.sh` writes the ZIP.
+
+Each tick your cog is alive is one step: the engine calls your function with a list of events, and
+you answer with an action. A step runs in a fresh instance, so keep what you need in files under
+`/data`, which last for the match (at most 2 MiB). Anything you print goes to your seat's private
+log, 4 KiB a tick. There is no network, clock or outside randomness. The seed is
+random for your seat, stays the same for the whole match and tells nothing about the match seed.
+
+### Coglet events
+
+List the event kinds you want in `subscriptions` in `manifest.json`, and the capabilities you use
+in `required_capabilities`. Lists are flat: a list with rows of eight
+numbers holds row 0 in items 0 to 7. Values have the meaning of the BASIC query of the same name,
+and -1 stands for hidden or none.
+
+`paintbot.map` comes once, with the first view:
+
+| Field | Content |
+| --- | --- |
+| `bounds` | min x, min y, max x, max y |
+| `water` | for each row from min y to max y: the number of wet stretches, then each one's first x and past-the-end x, counted from min x. Single points at the tip of a shore can be missing |
+| `terrain_step`, `terrain_heights` | the step, then heights row by row from min x, min y |
+| `trenches` | rows of x, y, width, height |
+| `awards` | `awardBehind`, `awardBehindSeconds`, `awardBehindCogs`, `awardBehindCogsSeconds` |
+| `heartland` | true in FFA-kin mode |
+
+`paintbot.view` comes every tick:
+
+| Field | Content |
+| --- | --- |
+| `self` | `selfId`, `selfTeam`, `selfX`, `selfY`, `selfHp`, `carrying`, `homeX`, `homeY`, `heartX`, `heartY`, `worldTick`, `ownHeartX`, `ownHeartY`, `ownHeartStolen`, `hasGrenade`, `hasSpray`, `armorHp`, `livesLeft`, `grenadeCharge`, `trenchId`, `worldSeats` |
+| `gear` | gun range, sniper, radar ticks, radar boost, misting ticks, uniform |
+| `agents` | a row for each seat: visible, x, y, hp, team, carrying, misting, radar |
+| `hearts` | rows of x, y, owner, capturing team, capture ticks, contested, points |
+| `pickups` | rows of visible, x, y, kind |
+| `sounds` | rows of kind, direction, distance, age |
+| `heard`, `speech` | rows of slot, x, y, and the text of each |
+| `glory_hearts` | rows of x, y, ticks left |
+| `scores` | `glory(0)`, `glory(1)`, `teamLives(0)`, `teamLives(1)`, `teamCogsOut(0)`, `teamCogsOut(1)`, `territoryBoost` |
+| `seats` | Heartland only, a row for each seat: kin, genes (gene i is bit i, -1 unknown), score, alive |
+| `great_hearts` | Heartland only, rows of x, y, present, progress, dormant |
+
+### Coglet commands
+
+Emit `paintbot.command` with any of these arguments. What you leave out is off for the tick, as in
+BASIC. Several commands in one step add up.
+
+| Argument | Value | BASIC |
+| --- | --- | --- |
+| `walk`, `look`, `shoot` | `[x, y]` | `walkTo`, `lookAt`, `shootAt` |
+| `charge`, `sneak`, `destruct` | true | `chargeGrenade(1)`, `sneak(1)`, `selfDestruct()` |
+| `say` | a list of up to 4 texts of 256 bytes | `shout` |
+
+### Asking the advisor from a Coglet
+
+Call `llm` with capability `llm.complete` and an input of `state` and `questions`, the body described
+under "Advisor oracle". Its limits apply. The answer comes on a later tick as an `llm.reply` event, if you
+subscribe to it: `request_id`, `status`, and on success `output.answers` with `value`,
+`confidence` and `probabilities` for each question, scaled by 1000. `status` is `failed` when the
+advisor refuses or doesn't answer. The model name in the request is ignored.
+
+### Coglet limits
+
+A step may use 12,000,000 units of compute: about one for each WebAssembly instruction, 5,000 for
+each call to the host, 100 for each byte of a command, question or log record, and 8 for each byte
+of a file each time you write to it, because a write copies the whole file. The seat's log ends with
+a line that says how much you used. Memory is 16 MiB, and the module must declare a maximum. A step
+over a limit, or one that crashes, does nothing: your cog gets no command that tick, `/data` stays
+as it was, and the next tick runs normally. The log shows the reason.
+
+Processor time is limited over the match: 2 ms a tick, of which a seat can save up to 100 ms. A seat
+that has used more sits out the next ticks until it is paid back. An ordinary policy takes about 0.5
+ms a tick, so this only matters if yours reads megabytes of memory or uses all of its compute on
+most ticks. A single step is stopped after 50 ms. The log's last line shows the mean and peak time
+of your steps, and how many ticks you sat out.
+
+A package that needs more than 3 seconds of processor time or 1 GiB to compile forfeits its seat. An
+ordinary one takes a fraction of a second. Very large functions, thousands of locals in one
+function, loops nested more than 50 deep, and functions with more than 32 parameters are refused at
+once. Each file in `/data` counts for 512 bytes besides its path and content.
+
+Read events with `coglet_guest_rust::cbor`, as the starter does. The SDK's `Event` type checks every
+value and is several times slower here.
 
 ## Private replay annotations
 

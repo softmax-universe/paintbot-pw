@@ -4,6 +4,12 @@ import polyworld/[cli, controllers, rngs, annotations]
 import sim, oracle, neural_host, seat_view, observations
 from neural_contract import ActionContractVersion
 export oracle, seat_view
+# Coglet seats load a native library, so training and browser builds leave them out.
+const CogletSeats* = not (defined(pwTraining) or defined(emscripten) or defined(replayIndexer))
+when CogletSeats:
+  import coglet_seat
+  when defined(coworld): import std/sysrand
+  export coglet_seat.CogletSeat
 when defined(coworld): import polyworld/coworld
 
 type
@@ -21,6 +27,8 @@ type
     strings*: StringPool
     neural*: NeuralSeat
     rnd*: RndStream
+    when CogletSeats:
+      coglet*: CogletSeat ## The seat's Coglet; its BASIC program is then an idle stub.
 # One decision's commands. Training builds run many worlds on many threads: there the
 # variable is thread-local, so a handle may migrate between threads. The tick's views, the
 # vision cache and the speech live in seat_view.
@@ -171,8 +179,13 @@ proc host(slot:int, strings:StringPool, neural:NeuralSeat, rnd:RndStream): Host 
     commands[slot].aim=Point(x:clamp(a[0],minX().int32,maxX().int32),z:clamp(a[1],minZ().int32,maxZ().int32));1,4)
   discard result.addFunction("shootAt",2,proc(a:openArray[int32]):int32 =
     commands[slot].shoot=true;commands[slot].aim=Point(x:clamp(a[0],minX().int32,maxX().int32),z:clamp(a[1],minZ().int32,maxZ().int32));1,4)
-proc loadBots*(groups:seq[BotGroup], playerSlot = 0'i32):seq[Bot] =
-  ## Loads seats, binds record observations, and compiles native execution.
+when CogletSeats and defined(coworld):
+  proc cogletLog(slot: int): proc(text: string) =
+    ## A Coglet's prints and errors go to its seat's private log, like PRINT.
+    (proc(text: string) = playerLog(slot, text))
+proc loadBots*(groups:seq[BotGroup], playerSlot = 0'i32, matchSeed = 0'i32):seq[Bot] =
+  ## Loads seats, binds record observations, and compiles native execution. `matchSeed` seeds
+  ## Coglet seats; a BASIC seat takes its seed from the world on its first decision.
   result = newSeq[Bot](Seats)
   # A hosted game journals every advisor request and answer to the asking seat's own log:
   # it is the only record of a decision's exact state that leaves the pod.
@@ -215,6 +228,25 @@ proc loadBots*(groups:seq[BotGroup], playerSlot = 0'i32):seq[Bot] =
     result[slot].observations = bindObservations(result[slot].runtime, p, slot)
     discard result[slot].runtime.compileNative()
     when defined(coworld):result[slot].output=playerPrinter(slot)
+    when CogletSeats:
+      try:
+        # A Coglet sees its whole seed, and could work back from one made from the match seed to
+        # that seed and all it decides, such as Heartland's hidden families. So a hosted seat's
+        # is random. A local game's comes from the match seed, to repeat the same match.
+        var seed: uint64
+        when defined(coworld):
+          for b in urandom(8): seed = seed shl 8 or b
+        else:
+          var rng = rndRng(matchSeed, slot)
+          seed = rng.next()
+        result[slot].coglet = loadCogletSeat(paths[slot], slot, seed)
+        when defined(coworld):
+          if not result[slot].coglet.isNil: result[slot].coglet.log = cogletLog(slot)
+      except IOError, ValueError:
+        result[slot].failed = true
+        result[slot].error = "Coglet failed to load: " & getCurrentExceptionMsg()
+        when defined(coworld): playerError(slot, result[slot].error)
+        else: echo "seat ", slot, " ", result[slot].error
 when defined(pwTraining):
   var peakInstructions* {.threadvar.}: array[MaxSeats, int64]
   var peakWork* {.threadvar.}: array[MaxSeats, int64]
@@ -262,6 +294,8 @@ proc logNeuralTelemetry*(bots: openArray[Bot], ticks: int,
     if bots[slot].isNil: continue
     let line = bots[slot].neural.telemetry(peakNativeWork[slot], ticks)
     if line.len > 0: log(slot, line & "\n")
+    when CogletSeats:
+      if not bots[slot].coglet.isNil: log(slot, "\n" & bots[slot].coglet.telemetry() & "\n")
 proc runSeat(b: Bot, slot: int, w: World) =
   ## One seat's decision on the tick beginViews started: its neural seat sees the tick, and a
   ## live, working seat runs its script against its SeatView.
@@ -286,6 +320,24 @@ proc runSeat(b: Bot, slot: int, w: World) =
     b.failed=true;b.error=e.msg;commands[slot]=Command()
     when defined(coworld):playerError(slot,e.msg)
     elif not defined(pwTraining):echo "seat ",slot," disabled: ",e.msg
+when CogletSeats:
+  proc runCoglets(bots: openArray[Bot]) =
+    ## The living Coglet seats' decisions, applied as the BASIC verbs apply theirs.
+    var seats: seq[(CogletSeat, SeatView)]
+    for slot in 0..<min(Seats, bots.len):
+      let b = bots[slot]
+      if b.isNil or b.coglet.isNil or b.failed: continue
+      let view = seatView(slot)
+      if view.selfHp > 0: seats.add (b.coglet, view)
+    for i, c in decideAll(seats):
+      let slot = seats[i][1].slot
+      if c.walk: (commands[slot].walk = true; commands[slot].goal = c.goal)
+      if c.look: commands[slot].aim = c.aim
+      commands[slot].shoot = c.shoot
+      commands[slot].chargeGrenade = c.charge
+      commands[slot].sneak = c.sneak
+      commands[slot].selfDestruct = c.destruct
+      shouts[slot] = c.shouts
 proc decide*(bots:openArray[Bot],w:World):seq[Command] =
   ## Every seat decides on the pre-step world `w`, perceiving it only through its SeatView.
   shouts=newSeq[seq[string]](Seats)
@@ -297,7 +349,10 @@ proc decide*(bots:openArray[Bot],w:World):seq[Command] =
   for slot in 0..<Seats:
     let b=(if slot < bots.len: bots[slot] else: nil)
     if b.isNil: continue
+    when CogletSeats:
+      if not b.coglet.isNil: continue
     runSeat(b, slot, w)
+  when CogletSeats: bots.runCoglets()
   commands
 when defined(pwTraining):
   proc decideSeats*(bots:openArray[Bot],w:World):seq[Command] =

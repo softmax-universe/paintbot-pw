@@ -1,0 +1,20 @@
+[package]
+name = "paintbot-starter-coglet"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Keep this rev equal to COGLET_REV in ../Dockerfile.
+coglet-guest-rust = { git = "https://github.com/softmax-universe/coglet", rev = "dfdabb617962e9cf87713be18f4fba70ac435147" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[workspace]
