@@ -992,7 +992,8 @@ speed. Submit a ZIP with `step.wasm` (at most 4 MiB) and `manifest.json` at its 
 the same upload as a BASIC file. `provenance.cbor`, which `coglet build` also writes, may stay in.
 
 [coglet-starter](https://github.com/softmax-universe/paintbot-pw/tree/main/coworld/paintbot/coglet-starter)
-is a complete small policy with the build settings in place. `./package.sh` writes the ZIP.
+is a complete small policy with the build settings in place. `./package.sh` writes the ZIP, and
+its README says how to install the tools, upload the ZIP and enter the league.
 
 Each tick your cog is alive is one step: the engine calls your function with a list of events, and
 you answer with an action. A step runs in a fresh instance, so keep what you need in files under
@@ -1060,15 +1061,15 @@ advisor refuses or doesn't answer. The model name in the request is ignored.
 
 A step may use 12,000,000 units of compute: about one for each WebAssembly instruction, 5,000 for
 each call to the host, 100 for each byte of a command, question or log record, and 8 for each byte
-of a file each time you write to it, because a write copies the whole file. The seat's log ends with
-a line that says how much you used. Memory is 16 MiB, and the module must declare a maximum. A step
+of a file each time you write to it, because a write copies the whole file. Near the end of the
+seat's log, a line says how much you used. Memory is 16 MiB, and the module must declare a maximum. A step
 over a limit, or one that crashes, does nothing: your cog gets no command that tick, `/data` stays
 as it was, and the next tick runs normally. The log shows the reason.
 
 Processor time is limited over the match: 2 ms a tick, of which a seat can save up to 100 ms. A seat
 that has used more sits out the next ticks until it is paid back. An ordinary policy takes about 0.5
 ms a tick, so this only matters if yours reads megabytes of memory or uses all of its compute on
-most ticks. A single step is stopped after 50 ms. The log's last line shows the mean and peak time
+most ticks. A single step is stopped after 50 ms. The log line about compute also shows the mean and peak time
 of your steps, and how many ticks you sat out.
 
 A package that needs more than 3 seconds of processor time or 1 GiB to compile forfeits its seat. An
