@@ -42,6 +42,12 @@ class CoverageTests(unittest.TestCase):
         self.commands = [Command(0, 1, "nim r -d:headless test_new.nim", "tests", False)]
         self.assertTrue(self.check())
 
+    def test_import_cycle_does_not_hide_an_orphan(self):
+        self.write("tests.nim", "import helper\n")
+        self.write("helper.nim", "import tests\n")
+        self.write("test_orphan.nim", "discard\n")
+        self.assertFalse(self.check())
+
     def test_compile_only_does_not_count_as_running(self):
         self.write("test_new.nim", "discard\n")
         self.commands = [Command(0, 1, "nim c tests/test_new.nim", "", False)]
