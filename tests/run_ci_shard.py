@@ -13,7 +13,8 @@ A shard runs every one of its commands even after a failure, prints a timing sum
 non-zero if any command failed. Commands run from the repository root (or their cwd= tag) with no
 shell, so they behave the same under bash and PowerShell runners.
 
---check asserts that each manifest command lands in exactly one shard. With
+--check asserts that each manifest command lands in exactly one shard and every tests/test_*.nim
+is run directly or via local imports, or listed with a reason in tests/ci_exclusions.json. With
 --legacy-workflow FILE it also asserts that the manifest equals the `run:` steps of that
 workflow file (command, working directory and the Windows skip), which is how the move out of
 build.yml was verified; it needs PyYAML.
