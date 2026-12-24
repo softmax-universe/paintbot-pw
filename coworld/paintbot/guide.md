@@ -992,7 +992,8 @@ speed. Submit a ZIP with `step.wasm` (at most 4 MiB) and `manifest.json` at its 
 the same upload as a BASIC file. `provenance.cbor`, which `coglet build` also writes, may stay in.
 
 [coglet-starter](https://github.com/softmax-universe/paintbot-pw/tree/main/coworld/paintbot/coglet-starter)
-is a complete small policy with the build settings in place. `./package.sh` writes the ZIP.
+is a complete small policy with the build settings in place. `./package.sh` writes the ZIP, and
+its README says how to install the tools, upload the ZIP and enter the league.
 
 Each tick your cog is alive is one step: the engine calls your function with a list of events, and
 you answer with an action. A step runs in a fresh instance, so keep what you need in files under
