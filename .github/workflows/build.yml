@@ -42,15 +42,16 @@ on:
 jobs:
   build:
     name: build (${{ matrix.os }}, shard ${{ matrix.shard }})
-    timeout-minutes: 45
+    # The organization workflow policy (require-job-timeouts) allows at most 15.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.os || '["ubuntu-latest"]') }}
         # Per OS (measured warm on #132): Linux 8 shards x 2 commands at once = 2.3 min, against
         # 3.1 min for 4 x 3 at the same runner-minutes. macos.yml passes 4 x 3: the org's macOS
-        # runners are few, so more macOS shards only queue. windows.yml passes 4 x 2,
-        # with isolated per-command caches on every OS.
+        # runners are few, so more macOS shards only queue. windows.yml passes 8 x 2:
+        # its PR builds often compile cold, and 8 is the most the workflow policy allows.
         shard: ${{ fromJSON(inputs.shards || '[0, 1, 2, 3, 4, 5, 6, 7]') }}
     runs-on: ${{ matrix.os }}
     defaults:
