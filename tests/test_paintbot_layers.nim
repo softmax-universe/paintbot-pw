@@ -66,7 +66,7 @@ suite "Layered village":
     w.cogs[0].pos=point(1000,2000)
     w.cogs[1].pos=point(2000,2000)
     w.cogs[2].pos=point(3000,2000)
-    shouts=default(array[LegacySeats,seq[string]])
+    shouts = newSeq[seq[string]](w.cogs.len)
     shouts[0] = @["Contact"]
     deliverSpeech(w)
     check heard[1].len==1
