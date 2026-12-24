@@ -42,14 +42,14 @@ on:
 jobs:
   build:
     name: build (${{ matrix.os }}, shard ${{ matrix.shard }})
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.os || '["ubuntu-latest"]') }}
         # Per OS (measured warm on #132): Linux 8 shards x 2 commands at once = 2.3 min, against
         # 3.1 min for 4 x 3 at the same runner-minutes. macos.yml passes 4 x 3: the org's macOS
-        # runners are few, so more macOS shards only queue. windows.yml passes 4 x 1 (Windows has
-        # no per-command nimcache, see run_ci_shard.command_env).
+        # runners are few, so more macOS shards only queue. windows.yml passes 4 x 2, with isolated per-command caches on every OS.
         shard: ${{ fromJSON(inputs.shards || '[0, 1, 2, 3, 4, 5, 6, 7]') }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -70,15 +70,26 @@ jobs:
         shell: bash
         run: |
           cd ..
-          nimby create
-          nimby install "polyworld/polyworld.nimble"
-          nimby sync "polyworld/nimby.lock"
+          # Retry transient registry/dependency fetch failures; never swallow the final error.
+          retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then return 0; fi
+              if [ "$attempt" -eq 3 ]; then return 1; fi
+              echo "Attempt $attempt failed: $*; retrying..." >&2
+              sleep "$((attempt * 10))"
+            done
+          }
+          retry nimby create
+          retry nimby install "polyworld/polyworld.nimble"
+          retry nimby sync "polyworld/nimby.lock"
       # Nim's cache (generated C and object files) is kept between runs. The runner gives every
-      # nim command its own directory under CI_NIMCACHE_ROOT (via XDG_CACHE_HOME), so builds with
+      # nim command its own directory under CI_NIMCACHE_ROOT (via XDG_CACHE_HOME on POSIX,
+      # CI_COMMAND_NIMCACHE in config.nims on Windows), so builds with
       # different flags never share objects, and the key is per OS, Nim version, nimby.lock,
       # shard and command set. Nim recompiles a C file only when its content hash changes, so a
       # warm cache cuts compile time without changing what any test runs. Restored on every run;
-      # saved only from pushes to main, so PR builds cannot write it. Windows builds uncached.
+      # saved only from pushes to main, so PR builds cannot write it.
       - name: Nim version and shard count
         id: nim
         shell: bash
@@ -88,7 +99,6 @@ jobs:
           echo "version=$(nim --version | head -1 | awk '{print $4}')" >> "$GITHUB_OUTPUT"
           echo "of=$(python -c 'import json, sys; print(len(json.loads(sys.argv[1])))' "$SHARDS")" >> "$GITHUB_OUTPUT"
       - name: Restore nimcache
-        if: runner.os != 'Windows'
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/nimcache
@@ -99,13 +109,12 @@ jobs:
       - name: Check shard plan
         run: python tests/run_ci_shard.py --check --of ${{ steps.nim.outputs.of }}
       - name: Run shard ${{ matrix.shard }} of ${{ steps.nim.outputs.of }}
-        # Without a per-command nimcache (Windows) the runner runs one command at a time anyway.
         run: python tests/run_ci_shard.py --shard ${{ matrix.shard }} --of ${{ steps.nim.outputs.of }} --jobs ${{ inputs.jobs || 2 }}
         env:
           CI_NIMCACHE_ROOT: ${{ github.workspace }}/nimcache
       - name: Save nimcache
         if: >-
-          !cancelled() && runner.os != 'Windows' &&
+          !cancelled() &&
           github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:

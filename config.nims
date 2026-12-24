@@ -36,3 +36,11 @@ when defined(coworld):
 when not defined(debug):
   --define:release
   --define:noAutoGLerrorCheck
+
+# Windows Nim does not honor XDG_CACHE_HOME. The CI runner gives each manifest
+# command a separate root (inherited by nested compilers), without hiding HOME
+# or the Nimby dependencies. Keep each nested project in its own subdirectory.
+when defined(windows):
+  let ciCache = getEnv("CI_COMMAND_NIMCACHE")
+  if ciCache.len > 0:
+    switch("nimcache", ciCache / "$projectname")
