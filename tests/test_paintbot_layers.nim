@@ -72,6 +72,6 @@ suite "Layered village":
     check heard[1].len==1
     check heard[1][0].text=="Contact"
     check heard[2].len==0
-    shouts=default(array[LegacySeats,seq[string]])
+    shouts = newSeq[seq[string]](w.cogs.len)
     deliverSpeech(w)
     check heard[1].len==0
