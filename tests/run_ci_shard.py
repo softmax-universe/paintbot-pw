@@ -244,6 +244,7 @@ def check(commands, shards, durations, workflow):
             ok = False
         seen[c.command] = c.line
     ok = check_splits(commands) and ok
+    ok = check_coverage(commands) and ok
     bins, loads = plan(commands, shards, durations)
     assigned = [c.index for b in bins for c in b]
     if sorted(assigned) != list(range(len(commands))):
