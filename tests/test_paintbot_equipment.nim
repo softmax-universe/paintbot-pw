@@ -169,7 +169,7 @@ suite "Original Paintbot equipment":
     commands[0] = Command(shoot:true,aim:point(4000,2000))
     w.step(commands)
     check w.cogs[1].hp == 3
-    check (w.equipment[0].sprayHits and 2'u32) == 0
+    check not w.equipment[0].sprayHits.hasSeat(1)
     commands[0].shoot = false
     w.step(commands)
     check w.cogs[1].shield == 0
