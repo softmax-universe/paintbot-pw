@@ -212,7 +212,7 @@ def check_coverage(commands, root=ROOT):
 
     for c in commands:
         args = shlex.split(c.command)
-        if len(args) > 2 and args[0] == "nim" and args[1] in ("r", "c", "cpp", "js"):
+        if len(args) > 2 and args[0] == "nim" and args[1] == "r":
             for arg in args[2:]:
                 if not arg.startswith("-") and arg.endswith(".nim"):
                     visit(root / c.cwd / arg)
