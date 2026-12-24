@@ -1061,15 +1061,15 @@ advisor refuses or doesn't answer. The model name in the request is ignored.
 
 A step may use 12,000,000 units of compute: about one for each WebAssembly instruction, 5,000 for
 each call to the host, 100 for each byte of a command, question or log record, and 8 for each byte
-of a file each time you write to it, because a write copies the whole file. The seat's log ends with
-a line that says how much you used. Memory is 16 MiB, and the module must declare a maximum. A step
+of a file each time you write to it, because a write copies the whole file. Near the end of the
+seat's log, a line says how much you used. Memory is 16 MiB, and the module must declare a maximum. A step
 over a limit, or one that crashes, does nothing: your cog gets no command that tick, `/data` stays
 as it was, and the next tick runs normally. The log shows the reason.
 
 Processor time is limited over the match: 2 ms a tick, of which a seat can save up to 100 ms. A seat
 that has used more sits out the next ticks until it is paid back. An ordinary policy takes about 0.5
 ms a tick, so this only matters if yours reads megabytes of memory or uses all of its compute on
-most ticks. A single step is stopped after 50 ms. The log's last line shows the mean and peak time
+most ticks. A single step is stopped after 50 ms. That line in the log also shows the mean and peak time
 of your steps, and how many ticks you sat out.
 
 A package that needs more than 3 seconds of processor time or 1 GiB to compile forfeits its seat. An
