@@ -22,6 +22,7 @@
 # command must not write a fixed path another command also uses (getTempDir() / "<test name>..."
 # is fine). Check the plan with: python tests/run_ci_shard.py --check --of 8
 
+python -m unittest discover -s tests -p test_ci_shard.py
 nim r tests/tests.nim
 nim r -d:profileTracePath=tmp/profile-test.json -d:profileFrames=2 tests/test_profiles.nim
 nim r -d:mapProfileTracePath=tmp/map-profile-test.json -d:profileFrames=2 tests/test_profiles.nim
