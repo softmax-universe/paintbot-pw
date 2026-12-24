@@ -174,4 +174,4 @@ suite "Original Paintbot equipment":
     w.step(commands)
     check w.cogs[1].shield == 0
     check w.cogs[1].hp == 0
-    check (w.equipment[0].sprayHits and 2'u32) != 0
+    check w.equipment[0].sprayHits.hasSeat(1)
