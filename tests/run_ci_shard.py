@@ -245,7 +245,6 @@ def command_env(c, args):
     return {**os.environ, "XDG_CACHE_HOME": cache, "CI_COMMAND_NIMCACHE": cache}
 
 
-
 def group(title):
     print(f"::group::{title}" if IN_ACTIONS else f"\n=== {title}", flush=True)
 
