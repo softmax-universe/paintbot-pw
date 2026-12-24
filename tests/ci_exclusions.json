@@ -1,0 +1,4 @@
+{
+  "tests/test_hlf_decor.nim": "Requires the external ../polyworld_data asset tree, which CI does not check out.",
+  "tests/test_hlf_houses.nim": "Requires the external ../polyworld_data asset tree, which CI does not check out."
+}
