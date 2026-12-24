@@ -191,6 +191,7 @@ def check_coverage(commands, root=ROOT):
     explicitly excluded with a reason. Follow local Nim imports, not mentions in comments.
     Exclusions must stay disjoint from coverage and cannot outlive the test they name.
     """
+    root = root.resolve()
     candidates = {p.resolve() for p in (root / "tests").glob("test_*.nim")}
     reached = set()
 
