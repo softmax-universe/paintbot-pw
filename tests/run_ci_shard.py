@@ -201,7 +201,7 @@ def check_coverage(commands, root=ROOT):
         source = re.sub(r"#.*", "", path.read_text(encoding="utf-8"))
         # Nim's comma-separated imports can continue on indented lines. Bracket
         # imports such as ./[test_a, test_b] share the prefix before the bracket.
-        for match in re.finditer(r"(?m)^\s*import[ \t]+([^\n]*(?:\n[ \t]+[^\n]+)*)", source):
+        for match in re.finditer(r"(?m)^[ \t]*import(?:[ \t]+|\n[ \t]+)([^\n]*(?:\n[ \t]+[^\n]+)*)", source):
             imports = re.sub(r"([^,\s\[]+)/\[([^]]+)\]",
                              lambda m: ", ".join(m[1] + "/" + x.strip() for x in m[2].split(",")),
                              match[1])
