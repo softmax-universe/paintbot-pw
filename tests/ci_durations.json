@@ -1,5 +1,5 @@
 {
-  "_source": "Seconds per tests/ci_tests.txt command on ubuntu-latest with a warm nimcache, 2 commands at once, from the per-command summaries of run 36385294310 attempt 2 (PR #132, config 8x2). Only used to balance shards; refresh from a recent run's per-command summaries when the plan drifts.",
+  "_source": "Seconds per tests/ci_tests.txt command on ubuntu-latest with a warm nimcache, 2 commands at once, from the per-command summaries of run 36385294310 attempt 2 (PR #132, config 8x2). Only used to balance shards; refresh from a recent run's per-command summaries when the plan drifts. Missing entries refreshed on 2026-12-29 with Nim 2.2.10 and nimby.lock on the CAOS Linux builder, cold per-command caches, up to 4 concurrent commands (not comparable to the older warm GitHub measurements).",
   "seconds": {
     "nim r tests/tests.nim": 26.9,
     "nim r -d:profileTracePath=tmp/profile-test.json -d:profileFrames=2 tests/test_profiles.nim": 1.4,
@@ -118,6 +118,7 @@
     "nim r --mm:arc --threads:on -d:pwTraining tests/test_paintbot_native_shadow.nim": 60.0,
     "nim r --mm:arc --threads:on -d:pwTraining tests/test_paintbot_native_mixed_contracts.nim": 30.0,
     "nim r tests/test_paintbot_short_gun.nim": 20.0,
-    "nim r tests/test_paintbot_rules49_items.nim": 25.0
+    "nim r tests/test_paintbot_rules49_items.nim": 25.0,
+    "python tests/test_paintbot_art.py": 0.0
   }
 }
