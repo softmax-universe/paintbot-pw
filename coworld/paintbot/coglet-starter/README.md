@@ -16,19 +16,25 @@ Upload it with the `coworld` command, which needs Python 3.11 or 3.12:
     coworld upload-policy --file coglet.zip --name YOUR-POLICY-NAME
 
 The upload prints a version such as `YOUR-POLICY-NAME:v1`. Policy names are shared by
-everyone, so pick a distinctive one. Then enter the league:
+everyone, so pick a distinctive one. If your account has several players, the upload belongs
+to your default one: `coworld player list` shows them, and `coworld player use` picks another
+before you upload.
+
+Then enter the league:
 
     coworld leagues
     coworld submit YOUR-POLICY-NAME:v1 --league LEAGUE_ID
 
 A new entry replaces your current champion once it qualifies, unless you add
 `--auto-champion never`. [Softmax's docs](https://softmax.com/docs/coworld/build-a-player/upload-and-evaluate)
-say how to play test matches first.
+say how to play test matches first. A Paintbot match has 16 seats, so the request needs 16
+roster entries.
 
-Everyone in a losing team scores 0. To tell a loss from a fault, look at your seats' logs:
+Everyone in a losing team scores 0. To tell a loss from a fault, look at the log of one of
+your seats:
 
     coworld episodes --policy YOUR-POLICY-NAME:v1
-    coworld episode-logs EPISODE_REQUEST_ID --mine
+    coworld episode-logs EPISODE_REQUEST_ID --agent SEAT
 
 Near the end is a line that starts with `coglet steps=`, where `errors` and `sat_out` should
 be 0. Without that line, the game refused your package.

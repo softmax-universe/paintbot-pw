@@ -1069,7 +1069,7 @@ as it was, and the next tick runs normally. The log shows the reason.
 Processor time is limited over the match: 2 ms a tick, of which a seat can save up to 100 ms. A seat
 that has used more sits out the next ticks until it is paid back. An ordinary policy takes about 0.5
 ms a tick, so this only matters if yours reads megabytes of memory or uses all of its compute on
-most ticks. A single step is stopped after 50 ms. That line in the log also shows the mean and peak time
+most ticks. A single step is stopped after 50 ms. The log line about compute also shows the mean and peak time
 of your steps, and how many ticks you sat out.
 
 A package that needs more than 3 seconds of processor time or 1 GiB to compile forfeits its seat. An
