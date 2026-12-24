@@ -171,5 +171,7 @@ nim r -d:headless -d:pwTraining -d:bassyNoJit tests/test_paintbot_bassy.nim
 nim r tests/test_annotations.nim
 # Coglet seats, against a stand-in library that the test builds itself.
 [posix-only] nim r tests/test_paintbot_coglet_seat.nim
+# The Coglet commit in the game's Dockerfile and in the starter's Cargo files is the same one.
+python tests/test_coglet_rev.py
 
 [posix-only] python coworld/paintbot/test_annotations.py
