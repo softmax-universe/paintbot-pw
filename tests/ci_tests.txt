@@ -22,6 +22,7 @@
 # command must not write a fixed path another command also uses (getTempDir() / "<test name>..."
 # is fine). Check the plan with: python tests/run_ci_shard.py --check --of 8
 
+python -m unittest discover -s tests -p test_ci_shard.py
 nim r tests/tests.nim
 nim r -d:profileTracePath=tmp/profile-test.json -d:profileFrames=2 tests/test_profiles.nim
 nim r -d:mapProfileTracePath=tmp/map-profile-test.json -d:profileFrames=2 tests/test_profiles.nim
@@ -34,6 +35,25 @@ nim c -d:headless examples/gods_of_the_arena/gota.nim
 nim c -d:headless examples/call_to_adventure/cta.nim
 nim c -d:headless examples/light_vs_dark/lvd.nim
 nim c -d:headless examples/heartleaf/heartleaf.nim
+# Legacy Paintbot and asset-free Heartleaf regressions must run too.
+# The only asset-dependent exclusions are documented in ci_exclusions.json;
+# --check rejects any tests/test_*.nim outside the manifest's import graph or that list.
+nim r tests/test_paintbot.nim
+nim r tests/test_paintbot_deep_wilderness.nim
+nim r tests/test_paintbot_dry_navigation.nim
+nim r tests/test_paintbot_equipment.nim
+nim r tests/test_paintbot_island.nim
+nim r tests/test_paintbot_layers.nim
+nim r tests/test_paintbot_navigation.nim
+nim r tests/test_paintbot_organic.nim
+nim r tests/test_paintbot_round.nim
+nim r tests/test_paintbot_symmetry.nim
+nim r tests/test_paintbot_territory.nim
+nim r tests/test_paintbot_trench_api.nim
+nim r tests/test_paintbot_village.nim
+nim r tests/test_paintbot_wilderness.nim
+nim r tests/test_hlf_democamera.nim
+nim r tests/test_hlf_ground.nim
 nim r tests/test_paintbot_river.nim
 nim r tests/test_paintbot_respawns.nim
 nim r tests/test_paintbot_barrage.nim

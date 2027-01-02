@@ -13,7 +13,8 @@ A shard runs every one of its commands even after a failure, prints a timing sum
 non-zero if any command failed. Commands run from the repository root (or their cwd= tag) with no
 shell, so they behave the same under bash and PowerShell runners.
 
---check asserts that each manifest command lands in exactly one shard. With
+--check asserts that each manifest command lands in exactly one shard and every tests/test_*.nim
+is run directly or via local imports, or listed with a reason in tests/ci_exclusions.json. With
 --legacy-workflow FILE it also asserts that the manifest equals the `run:` steps of that
 workflow file (command, working directory and the Windows skip), which is how the move out of
 build.yml was verified; it needs PyYAML.
@@ -185,6 +186,57 @@ def check_splits(commands):
     return ok
 
 
+def check_coverage(commands, root=ROOT):
+    """Every tests/test_*.nim must be reachable from a manifest Nim entry point or
+    explicitly excluded with a reason. Follow local Nim imports, not mentions in comments.
+    Exclusions must stay disjoint from coverage and cannot outlive the test they name.
+    """
+    root = root.resolve()
+    candidates = {p.resolve() for p in (root / "tests").glob("test_*.nim")}
+    reached = set()
+
+    def visit(path):
+        path = path.resolve()
+        if path in reached or not path.is_file() or not path.is_relative_to(root.resolve()):
+            return
+        reached.add(path)
+        source = re.sub(r"#.*", "", path.read_text(encoding="utf-8"))
+        # Nim's comma-separated imports can continue on indented lines. Bracket
+        # imports such as ./[test_a, test_b] share the prefix before the bracket.
+        for match in re.finditer(r"(?m)^[ \t]*import(?:[ \t]+|\n[ \t]+)([^\n]*(?:\n[ \t]+[^\n]+)*)", source):
+            imports = re.sub(r"([^,\s\[]+)/\[([^]]+)\]",
+                             lambda m: ", ".join(m[1] + "/" + x.strip() for x in m[2].split(",")),
+                             match[1])
+            for item in imports.split(","):
+                name = item.strip()
+                if re.fullmatch(r"[\w./]+", name):
+                    visit(path.parent / (name if name.endswith(".nim") else name + ".nim"))
+
+    for c in commands:
+        args = shlex.split(c.command)
+        if len(args) > 2 and args[0] == "nim" and args[1] == "r":
+            for arg in args[2:]:
+                if not arg.startswith("-") and arg.endswith(".nim"):
+                    visit(root / c.cwd / arg)
+                    break
+    exclusions = json.loads((root / "tests" / "ci_exclusions.json").read_text(encoding="utf-8"))
+    ok = True
+    excluded = set()
+    for name, reason in exclusions.items():
+        path = (root / name).resolve()
+        if path not in candidates or not isinstance(reason, str) or not reason.strip():
+            print(f"invalid or stale CI exclusion: {name!r} (needs an existing test and a reason)")
+            ok = False
+        if path in reached:
+            print(f"CI exclusion is now covered; remove it: {name}")
+            ok = False
+        excluded.add(path)
+    for path in sorted(candidates - reached - excluded):
+        print(f"test missing from CI manifest/imports and exclusions: {path.relative_to(root.resolve())}")
+        ok = False
+    return ok
+
+
 def check(commands, shards, durations, workflow):
     ok = True
     seen = {}
@@ -194,6 +246,7 @@ def check(commands, shards, durations, workflow):
             ok = False
         seen[c.command] = c.line
     ok = check_splits(commands) and ok
+    ok = check_coverage(commands) and ok
     bins, loads = plan(commands, shards, durations)
     assigned = [c.index for b in bins for c in b]
     if sorted(assigned) != list(range(len(commands))):
