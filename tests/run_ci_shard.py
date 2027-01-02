@@ -7,7 +7,7 @@
 Commands are split into N shards by greedy longest-first bin packing over the durations in
 tests/ci_durations.json (seconds, from the ubuntu-latest job; a command missing from the table
 counts as DEFAULT_SECONDS). The plan depends only on the manifest and that table, so every
-runner, on every OS, computes the same plan. Within a shard, commands run in manifest order.
+runner on a given OS computes the same plan. Windows overlays cold Windows timings. Within a shard, commands run in manifest order.
 
 A shard runs every one of its commands even after a failure, prints a timing summary, and exits
 non-zero if any command failed. Commands run from the repository root (or their cwd= tag) with no
@@ -77,7 +77,11 @@ def load_manifest(path=MANIFEST):
 
 
 def load_durations(path=DURATIONS):
-    return json.loads(path.read_text(encoding="utf-8"))["seconds"] if path.exists() else {}
+    durations = json.loads(path.read_text(encoding="utf-8"))["seconds"] if path.exists() else {}
+    if os.name == "nt":
+        windows = ROOT / "tests" / "ci_windows_durations.json"
+        durations.update(json.loads(windows.read_text(encoding="utf-8"))["seconds"])
+    return durations
 
 
 def plan(commands, shards, durations):
@@ -284,17 +288,18 @@ def check(commands, shards, durations, workflow):
 
 
 def command_env(c, args):
-    """The environment for one command. With CI_NIMCACHE_ROOT set (POSIX only), each command
-    gets its own XDG_CACHE_HOME under it, so Nim keeps that command's nimcache in a directory no
-    other command (or flag set) shares, including nim builds a python test starts itself; CI
-    caches the whole root between runs, and concurrent commands (--jobs) never build into the
-    same directory. The command's text and flags are unchanged. Without it (Windows), commands
-    share Nim's default nimcache, so run them with --jobs 1."""
+    """Isolate every command's compiler cache, including nested Nim invocations.
+
+    POSIX Nim honors XDG_CACHE_HOME. Windows Nim ignores it, so the repository's
+    config.nims uses CI_COMMAND_NIMCACHE instead. Do not change HOME/USERPROFILE:
+    dependencies and user configuration must remain visible to child compilers.
+    """
     root = os.environ.get("CI_NIMCACHE_ROOT")
-    if not root or os.name == "nt":
+    if not root:
         return None
     key = hashlib.sha1(f"{c.cwd}\0{c.command}".encode()).hexdigest()[:16]
-    return {**os.environ, "XDG_CACHE_HOME": str(Path(root) / key)}
+    cache = str(Path(root).resolve() / key)
+    return {**os.environ, "XDG_CACHE_HOME": cache, "CI_COMMAND_NIMCACHE": cache}
 
 
 def group(title):
@@ -352,8 +357,8 @@ def run_shard(commands, shard, shards, durations, jobs=1):
         else:
             runnable.append(c)
     label = lambda c: c.command + (f"  (in {c.cwd})" if c.cwd else "")
-    if jobs > 1 and (os.name == "nt" or not os.environ.get("CI_NIMCACHE_ROOT")):
-        print("no per-command nimcache (CI_NIMCACHE_ROOT unset or Windows): running one at a time",
+    if jobs > 1 and not os.environ.get("CI_NIMCACHE_ROOT"):
+        print("no per-command nimcache (CI_NIMCACHE_ROOT unset): running one at a time",
               flush=True)
         jobs = 1
     if jobs > 1:

@@ -193,3 +193,7 @@ nim r tests/test_annotations.nim
 [posix-only] nim r tests/test_paintbot_coglet_seat.nim
 
 [posix-only] python coworld/paintbot/test_annotations.py
+
+# CI infrastructure regressions (separate from the inventory gate).
+python tests/test_ci_cache.py
+python tests/test_ci_dependencies.py
